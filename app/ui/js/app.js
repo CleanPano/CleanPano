@@ -88,7 +88,7 @@ function applyStatic(){
 }
 
 /* ================= plano do botão ================= */
-const PLAN=[['restore','restore'],['temp'],['logs'],['browsers'],['system'],['net','net'],['hw','@hw'],['gpu','gpu'],['drivers','drivers'],['winget','winget'],['dism','dism']];
+const PLAN=[['restore','restore'],['browsers'],['temp'],['logs'],['system'],['net','net'],['hw','@hw'],['gpu','gpu'],['drivers','drivers'],['winget','winget'],['dism','dism']];
 const optOn=o=>!o||(o==='@hw'?(S.opts.gpu||S.opts.drivers):S.opts[o]);
 const enabledPlan=()=>PLAN.filter(p=>optOn(p[1]));
 let syncT;const syncSettings=()=>{clearTimeout(syncT);syncT=setTimeout(()=>api('/api/settings',{opts:S.opts,lang:LANG}).catch(()=>{}),400)};

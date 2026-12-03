@@ -722,9 +722,9 @@ try {
 $J_Optimize = @'
 $plan = @()
 if ($DoRestore) { $plan += , @('restore', 'Ponto de restauração') }
+$plan += , @('browsers', 'Cache dos navegadores')
 $plan += , @('temp', 'Arquivos temporários')
 $plan += , @('logs', 'Logs e relatórios de erro')
-$plan += , @('browsers', 'Cache dos navegadores')
 $plan += , @('system', 'Caches do Windows e lixeira')
 if ($DoNet -ne $false) { $plan += , @('net', 'DNS automático e cache') }
 if ($DoGpu -or $DoDrivers) { $plan += , @('hw', 'Reconhecer hardware') }

@@ -5,7 +5,7 @@ const hfa=a=>Array.isArray(a)?a.flatMap(x=>String(x).split(' ')):a==null||a===''
    ============================================================ */
 /* ================= util ================= */
 const ICON={
-ram:'<rect x="2" y="7" width="20" height="10" rx="1.5"/><path d="M6 7V5M10 7V5M14 7V5M18 7V5M6 17v2M18 17v2M6 11h2M11 11h2M16 11h2"/>',
+usb:'<path d="M9 2h6v6H9zM7 8h10v8a5 5 0 0 1-10 0z"/><path d="M10 4.5h.01M14 4.5h.01"/>',bat:'<rect x="2" y="7" width="17" height="10" rx="2"/><path d="M22 11v2M6 10v4M10 10v4"/>',ram:'<rect x="2" y="7" width="20" height="10" rx="1.5"/><path d="M6 7V5M10 7V5M14 7V5M18 7V5M6 17v2M18 17v2M6 11h2M11 11h2M16 11h2"/>',
 gpu:'<rect x="2" y="6" width="20" height="12" rx="2"/><circle cx="9" cy="12" r="3"/><path d="M15 10h3M15 14h3M5 18v2M19 18v2"/>',
 disk:'<rect x="3" y="4" width="18" height="16" rx="2"/><circle cx="12" cy="11" r="4"/><path d="M12 11l2.5 4M7 17h.01"/>',
 board:'<rect x="3" y="3" width="18" height="18" rx="2"/><rect x="7" y="7" width="5" height="5"/><path d="M15 7h2M15 10h2M7 15h10M7 18h4"/>',
@@ -148,7 +148,7 @@ function PG(){
    T2('wgl','package',el=>run('winget',{All:false},el)),['wga','refresh',t('ti_wga'),'winget upgrade --all',el=>confirmRun('winget','q_wga','m_wga',{All:true},el)]]},
  sys:{nav:t('n_sys'),title:()=>t('n_sys'),sub:()=>t('s_sys'),primary:[t('b_restore'),'restore',el=>run('restore',{},el)],hw:true,
   kpis:[['kOs','Windows',1],['kBuild','k_build'],['kUp2','k_up'],['kPcName','k_pc',1]],
-  tiles:[['restore','restore',t('p_restore'),t('td_restore'),el=>run('restore',{},el)],T2('rstrui','shield',()=>openW('rstrui')),['logs','folder',t('logs_folder'),t('td_logs'),()=>openW('logs')]]}
+  tiles:[['restore','restore',t('p_restore'),t('td_restore'),el=>run('restore',{},el)],T2('rstrui','shield',()=>openW('rstrui')),['logs','folder',t('logs_folder'),t('td_logs'),()=>openW('logs')]].concat((S.info&&S.info.store)?[]:[T2('usb','usb',()=>usbOpen())])}
  };
 }
 const KEYS=['home','clean','perf','net','drv','sys'];
@@ -190,7 +190,7 @@ function renderPage(){
     <div class="cfoot"><button class="btn green" data-fx="#3DDC6B" data-task id="bClean">${svg('broom')}${t('clean_sel')}</button><button class="btn ghost" data-fx="#111412" data-task id="bDism">${svg('package')}${t('deep')}</button><span class="hint">${t('in_use')}</span></div></div>`;
   }else if(p.tiles){
     if(p.wu)h+=`<div class="card" style="margin-bottom:22px"><div class="ch" style="margin-bottom:6px"><h3>${svg('shield')}${t('wu_card')}</h3><span class="meta" id="wuSvc"></span></div><div class="optrow" style="margin-top:8px"><span><b style="display:block;font-weight:600">${t('wu_use')}</b><small style="display:block;font-size:12.5px;color:var(--mut);margin-top:2px">${t('wu_use_d')}</small></span><button class="sw${S.opts.usewu?' on':''}" id="swWU"></button></div></div>`;
-    if(p.hw)h+=`<div class="card" style="margin-bottom:22px"><div class="ch"><h3>${svg('cpu')}Hardware</h3><div class="hwbtns"><span class="meta" id="hwMeta"></span><button class="link" id="hwCopy">${t('copy')}</button><button class="link" id="hwRef" data-task>${t('reread')}</button></div></div><div class="hwgrid" id="hwList"></div></div>`;
+    if(p.hw)h+=`<div class="card" style="margin-bottom:22px"><div class="ch"><h3>${svg('cpu')}Hardware</h3><div class="hwbtns"><span class="meta" id="hwMeta"></span><button class="link" id="hwCopy">${t('copy')}</button><button class="link" id="hwRef" data-task>${t('reread')}</button><button class="link" id="snReset" style="display:none">${t('sn_reset')}</button><div class="seg" id="hwSeg"><button data-v="parts">${t('sn_parts')}</button><button data-v="sens">${t('sn_sens')}</button></div></div></div><div class="hwgrid" id="hwList"></div></div>`;
     h+=`<div class="card"><div class="ch"><h3>${svg('grid')}${t('tools')}</h3><span class="meta">${t('n_actions',p.tiles.length)}</span></div><div class="tiles">${p.tiles.map(([id,ic,ti,d])=>`<button class="tile" data-fx="#3DDC6B" data-id="${id}"><div class="ic">${svg(ic)}</div>${svg('arrow','arr')}<b>${ti}</b><span>${d}</span></button>`).join('')}</div></div>`;
     if(p.net)h+=`<div class="card" style="margin-top:22px"><div class="ch"><h3>${svg('globe')}${t('nc_card')}</h3><div class="hwbtns"><span class="meta" id="ncMeta"></span><button class="link" id="ncCopy">${t('nc_copy')}</button><button class="link" id="ncRef">${t('nc_ref')}</button></div></div><div id="ncBody"></div></div>`;
     if(p.st)h+=`<div class="card" style="margin-top:22px"><div class="ch"><h3>${svg('list')}${t('st_card')}</h3><button class="link" id="stUndo" data-task style="display:none"></button></div><p class="sthint">${t('st_hint')}</p><div id="stList"></div></div>`;
@@ -215,7 +215,8 @@ function renderPage(){
   if(p.net){renderNet();$('#ncRef').onclick=()=>loadNet(true);$('#ncCopy').onclick=copyNet;loadNet()}
   if(p.st){renderStartup();$('#stUndo').onclick=e=>run('startupundo',{},e.currentTarget);if(!S.st&&!S.busy)run('startup')}
   if(p.wu){$('#swWU').onclick=e=>{S.opts.usewu=!S.opts.usewu;saveOpts();e.currentTarget.classList.toggle('on',S.opts.usewu);fx('burstEl',e.currentTarget)}}
-  if(p.hw){renderHw();$('#hwRef').onclick=()=>run('hardware');$('#hwCopy').onclick=copyHw;if(!S.hw&&!S.busy)run('hardware')}
+  if(p.hw){$('#hwRef').onclick=()=>run('hardware');$('#hwCopy').onclick=copyHw;$('#snReset').onclick=()=>{S.snMM={};renderSens()};
+    document.querySelectorAll('#hwSeg button').forEach(b=>b.onclick=()=>{S.hwView=b.dataset.v;store.set('hwview',S.hwView);hwMode()});hwMode();if(!S.hw&&!S.busy)run('hardware')}
   refreshAll();
 }
 async function loadNet(force){
@@ -274,9 +275,9 @@ function renderCats(){
   c.querySelectorAll('input').forEach(i=>i.onchange=()=>{S.sel[i.dataset.n]=i.checked;refreshAll()});
   const m=$('#scanMeta');if(m)m.textContent=S.scanAt?t('last_scan',hhmm(S.scanAt)):'';
 }
-const HWC={cpu:['cpu','#E4F6EA','#16A34A'],gpu:['gpu','#FBF1D2','#A27A0B'],ram:['ram','#E0F2FE','#0369A1'],board:['board','#EEEEE8','#111412'],disk:['disk','#FDEBDD','#C2410C'],monitor:['monitor','#EDE9FE','#6D28D9'],net:['wifi','#E4F6EA','#16A34A'],audio:['audio','#FCE7F3','#BE185D']};
+const HWC={bat:['bat','#E4F6EA','#16A34A'],cpu:['cpu','#E4F6EA','#16A34A'],gpu:['gpu','#FBF1D2','#A27A0B'],ram:['ram','#E0F2FE','#0369A1'],board:['board','#EEEEE8','#111412'],disk:['disk','#FDEBDD','#C2410C'],monitor:['monitor','#EDE9FE','#6D28D9'],net:['wifi','#E4F6EA','#16A34A'],audio:['audio','#FCE7F3','#BE185D']};
 function renderHw(){
-  const b=$('#hwList');if(!b)return;
+  const b=$('#hwList');if(!b||S.hwView==='sens')return;
   const it=S.hw?arr(S.hw.items):[];
   $('#hwMeta').textContent=S.hw&&S.hw.at?t('read_at',S.hw.at):'';
   if(!it.length){b.innerHTML=`<div class="empty">${t('reading')}</div>`;return}
@@ -390,6 +391,7 @@ function applySteps(list){
 
 const DONE={
  optimize:r=>{r=r||{};const h=$('#mHead');if(h){h.classList.remove('cheer');void h.offsetWidth;h.classList.add('cheer')}if(r.hw&&arr(r.hw.items).length){S.hw=r.hw;store.set('hw',r.hw);renderHw()}S.optRunning=false;applySteps(arr(r.steps));if(arr(r.steps).some(x=>x.id==='drivers'&&x.state==='ok'))store.set('updok',Date.now());S.freed+=+r.freed||0;S.last={t:Date.now(),freed:+r.freed||0};store.set('last',S.last);renderProgress();fx('celebrate',true);loadInfo().then(()=>run('analyze'))},
+ usbformat:r=>usbDone(r),usbiso:r=>usbDone(r),
  hardware:r=>{if(r&&arr(r.items).length){S.hw=r;store.set('hw',r)}renderHw();if(!S.scan)run('analyze')},
  analyze:r=>{S.scan=r||{};S.scanAt=new Date();renderCats();refreshAll()},
  clean:r=>{S.freed+=+r||0;loadInfo().then(()=>run('analyze'))},
@@ -422,6 +424,7 @@ async function poll(){
     arr(p.lines).forEach(addLog);
     if(p.busy&&p.key==='optimize'&&!S.optRunning){S.optRunning=true;if(S.page==='home')renderProgress()}
     if(p.steps&&arr(p.steps).length&&S.optRunning)applySteps(arr(p.steps));
+    if(p.busy&&/^usb/.test(p.key||'')){USB.running=true;if(p.prog)USB.prog=p.prog;usbProg()}
     if(!(Date.now()-S.runAt<900&&!p.busy))setBusy(!!p.busy,p.key||'');
     for(const d of arr(p.done)){if(d.task!=='optimize')fx('celebrate');Promise.resolve().then(()=>DONE[d.task]&&DONE[d.task](d.result)).catch(console.error)}
     if(!p.busy&&!S.busy&&Date.now()-(S.autoLoad||0)>3000){const pg=(!S.st||!S.hw)?(PG()[S.page]||{}):{};if(pg.st&&!S.st){S.autoLoad=Date.now();run('startup')}else if(pg.hw&&!S.hw){S.autoLoad=Date.now();run('hardware')}}
@@ -482,3 +485,101 @@ document.addEventListener('themechange',()=>{try{renderPage();refreshAll();fx('t
 /* rodapé: versão do programa (lida do .exe pelo motor) */
 function showVer(){const v=S.info&&S.info.version;const e=document.getElementById('ver');if(e&&v)e.textContent='v'+String(v).replace(/\.0$/,"")}
 setInterval(showVer,1500);
+
+/* ===== Sensores ao vivo (aba Sistema → Hardware → Sensores) =====
+   Lê /api/sensors a cada 2 s só enquanto a aba e a janela estão visíveis. Mín/Máx ficam só nesta sessão. */
+S.hwView=store.get('hwview','parts');S.snMM={};S.sen=null;
+function hwMode(){
+  const sens=S.hwView==='sens',l=$('#hwList');if(!l)return;
+  document.querySelectorAll('#hwSeg button').forEach(b=>b.classList.toggle('on',b.dataset.v===S.hwView));
+  $('#hwCopy').style.display=$('#hwRef').style.display=sens?'none':'';$('#snReset').style.display=sens?'':'none';
+  l.className=sens?'sgrid':'hwgrid';
+  if(sens){renderSens();pollSens()}else renderHw();
+}
+const SNF={'%':0,'°C':0,MHz:0,MB:0,'':0,GB:1,W:1,'MB/s':1,Mbps:1};
+const snv=(v,u)=>v==null?'—':Number(v).toLocaleString(LOC(),{minimumFractionDigits:SNF[u]??1,maximumFractionDigits:SNF[u]??1})+(u?(u==='%'||u==='°C'?'':' ')+u:'');
+const SGT={cpu:'sg_cpu',ram:'sg_ram',gpu:'sg_gpu',disk:'sg_disk',net:'sg_net',bat:'sg_bat'};
+function renderSens(){
+  const b=$('#hwList');if(!b||S.hwView!=='sens')return;
+  const g=S.sen?arr(S.sen.groups):[];
+  $('#hwMeta').textContent=S.sen?t('updated',S.sen.at):'';
+  if(!g.length){b.innerHTML=`<div class="empty">${t(S.senErr?'sn_none':'sn_wait')}</div>`;return}
+  b.innerHTML=g.map(x=>{const c=HWC[x.cat]||HWC.cpu,nm=x.cat==='bat'?t(x.name==='AC'?'sn_ac':'sn_dc'):x.name;
+    return `<div class="sg"><div class="sgh"><div class="hi" style="background:${c[1]};color:${c[2]}">${svg(c[0])}</div><div style="min-width:0"><div class="t">${t(SGT[x.cat]||'sg_cpu')}</div><div class="n" title="${esc(nm)}">${esc(nm)}</div></div></div>
+    <div class="sr sh"><span></span><span>${t('sn_now')}</span><span>${t('sn_min')}</span><span>${t('sn_max')}</span></div>
+    ${arr(x.rows).filter(r=>r.k!=='sn_thread').map(r=>{const k=x.id+'|'+r.k+'|'+arr(r.a).join(),m=S.snMM[k]||{};const bar=r.u==='%'&&r.v!=null?`<i style="width:${Math.max(0,Math.min(100,r.v))}%"></i>`:'';
+      return `<div class="sr${r.s?' '+r.s:''}"><span>${esc(t(r.k,...arr(r.a)))}</span><span class="cur">${bar}<em>${snv(r.v,r.u)}</em></span><span>${snv(m.min,r.u)}</span><span>${snv(m.max,r.u)}</span></div>`}).join('')}${(th=>th.length?`<div class="thr" title="${esc(t('sn_thread',''))}">${th.map(r=>`<div><b><i style="height:${Math.max(0,Math.min(100,r.v||0))}%"></i></b>${Math.round(r.v||0)}</div>`).join('')}</div>`:'')(arr(x.rows).filter(r=>r.k==='sn_thread'))}</div>`}).join('')
+   +`<p class="snote">${t('sn_note')}</p>`;
+}
+async function pollSens(){
+  clearTimeout(S.senT);
+  if(S.page!=='sys'||S.hwView!=='sens')return;
+  if(!document.hidden){try{const r=await api('/api/sensors');S.senErr=false;
+    arr(r.groups).forEach(x=>arr(x.rows).forEach(o=>{if(o.v==null)return;const k=x.id+'|'+o.k+'|'+arr(o.a).join(),m=S.snMM[k]||(S.snMM[k]={min:o.v,max:o.v});m.min=Math.min(m.min,o.v);m.max=Math.max(m.max,o.v)}));
+    S.sen=r;renderSens()}catch(e){S.senErr=true;if(!S.sen)renderSens()}}
+  if(S.page==='sys'&&S.hwView==='sens')S.senT=setTimeout(pollSens,2000);
+}
+document.addEventListener('visibilitychange',()=>{if(!document.hidden&&S.page==='sys'&&S.hwView==='sens')pollSens()});
+
+/* ===== Pendrives: formatar ou gravar ISO (aba Sistema → Ferramentas) =====
+   Só lista discos USB/SD que não são o disco do Windows. O motor confere número + UniqueId de novo antes de apagar. */
+const USB={disks:[],sel:null,mode:'fmt',isoMode:'installer',ed:null,fs:'exFAT',iso:null,running:false,prog:null,res:null,loading:false};
+function usbOpen(){if(!USB.running)USB.res=null;$('#m5').classList.add('on');usbLoad()}
+async function usbLoad(){USB.loading=true;usbPaint();
+  try{const r=await api('/api/usb');USB.disks=arr(r.disks)}catch(e){USB.disks=[]}
+  USB.loading=false;const keep=USB.sel&&USB.disks.find(d=>d.uid===USB.sel.uid);USB.sel=keep||(USB.disks.length===1?USB.disks[0]:null);usbPaint()}
+function usbVols(d){return arr(d.vols).map(v=>`${v.l}: ${v.label||''}${v.fs?' · '+v.fs:''}`.replace(/\s+·/,' ·')).join('  ')}
+function usbPaint(){
+  const L=$('#usbList');if(!L)return;
+  L.innerHTML=USB.loading&&!USB.disks.length?`<div class="empty">${t('usb_loading')}</div>`:!USB.disks.length?`<div class="empty">${t('usb_none')}</div>`:
+    USB.disks.map(d=>`<button class="ud${USB.sel&&USB.sel.uid===d.uid?' on':''}" data-u="${esc(d.uid)}"><span class="hi">${svg('usb')}</span><span style="min-width:0"><b>${esc(d.name)}</b><small>${fmt(d.size)}${arr(d.vols).length?' · '+esc(usbVols(d)):''}</small></span></button>`).join('');
+  L.querySelectorAll('.ud').forEach(b=>b.onclick=()=>{if(USB.running)return;USB.sel=USB.disks.find(d=>d.uid===b.dataset.u);USB.res=null;$('#usbAgree').checked=false;usbPaint()});
+  document.querySelectorAll('#usbSeg button').forEach(b=>b.classList.toggle('on',b.dataset.v===USB.mode));
+  $('#usbFmt').style.display=USB.mode==='fmt'?'':'none';$('#usbIso').style.display=USB.mode==='iso'?'':'none';
+  const big=USB.sel&&USB.sel.size>32*1024**3;if(big&&USB.fs==='FAT32')USB.fs='exFAT';
+  document.querySelectorAll('#usbFs button').forEach(b=>{b.classList.toggle('on',b.dataset.v===USB.fs);b.disabled=b.dataset.v==='FAT32'&&big;b.title=b.disabled?t('usb_fat_big'):''});
+  const k=USB.iso&&USB.iso.kind;
+  $('#usbIsoInfo').innerHTML=USB.iso?`<b>${esc(USB.iso.name)}</b> · ${fmt(USB.iso.size)}<br><span class="uk ${k==='windows'||k==='hybrid'?'ok':'bad'}">${t('usb_k_'+(k||'unknown'))}</span>`:'';
+  const win=k==='windows',wtg=win&&USB.isoMode==='wtg';$('#usbWin').style.display=win?'':'none';$('#usbWtg').style.display=wtg?'':'none';
+  document.querySelectorAll('#usbMode button').forEach(b=>b.classList.toggle('on',b.dataset.v===USB.isoMode));
+  const es=$('#usbEd'),eds=win?arr(USB.iso.eds):[];if(es.dataset.k!==(USB.iso?USB.iso.name:'')){es.dataset.k=USB.iso?USB.iso.name:'';es.innerHTML=eds.map(e=>`<option value="${e.i}">${esc(e.n)}</option>`).join('');const pro=eds.find(e=>/\bPro\b/.test(e.n)&&!/N\b|Education|Workstation/.test(e.n));USB.ed=pro?pro.i:(eds[0]?eds[0].i:null);es.value=USB.ed==null?'':String(USB.ed)}
+  const wtgSmall=wtg&&USB.sel&&USB.sel.size<28*1024**3;
+  const isoOk=(k==='windows'||k==='hybrid')&&(!wtg||(USB.ed!=null&&!wtgSmall)),fits=!USB.iso||!USB.sel||USB.iso.size<=USB.sel.size;
+  let warn='';if(USB.sel&&USB.sel.size>128*1024**3)warn=t('usb_ext',fmt(USB.sel.size));if(USB.mode==='iso'&&!fits)warn=t('usb_small');if(USB.mode==='iso'&&wtgSmall)warn=t('usb_wtg_small');
+  $('#usbWarn').textContent=warn;
+  $('#usbAgreeT').textContent=USB.sel?t('usb_agree',`${USB.sel.name} (${fmt(USB.sel.size)})`):t('usb_pick_disk');
+  const ag=$('#usbAgree');ag.disabled=!USB.sel||USB.running;
+  const go=$('#usbGo');go.textContent=t(USB.mode==='fmt'?'usb_go_fmt':'usb_go_iso');
+  go.disabled=!USB.sel||!ag.checked||USB.running||S.busy&&!USB.running||(USB.mode==='iso'&&(!isoOk||!fits));
+  $('#usbPick').disabled=USB.running;
+  usbProg();
+}
+function usbProg(){
+  const w=$('#usbProgW');if(!w)return;
+  if(USB.running){const p=USB.prog||{pct:0,stage:'prepare'};w.style.display='';$('#usbBar').style.width=Math.max(2,p.pct)+'%';$('#usbStage').textContent=`${t('usb_st_'+(p.stage||'prepare'))} · ${p.pct||0}%`;$('#usbRes').textContent='';$('#usbRes').className='fbnote'}
+  else{w.style.display='none';const r=USB.res;$('#usbRes').textContent=r?(r.ok?t('usb_ok'):t('usb_err',tr(r.error||''))):'';$('#usbRes').className='fbnote'+(r?(r.ok?' ok':' bad'):'')}
+}
+function usbDone(r){USB.running=false;USB.prog=null;USB.res=r||{ok:false};$('#usbAgree').checked=false;usbLoad()}
+{const m=$('#m5');
+ $('#usbX').onclick=()=>m.classList.remove('on');m.onclick=e=>{if(e.target===m)m.classList.remove('on')};
+ $('#usbRe').onclick=()=>{if(!USB.running)usbLoad()};
+ document.querySelectorAll('#usbSeg button').forEach(b=>b.onclick=()=>{if(USB.running)return;USB.mode=b.dataset.v;USB.res=null;usbPaint()});
+ document.querySelectorAll('#usbFs button').forEach(b=>b.onclick=()=>{USB.fs=b.dataset.v;usbPaint()});
+ $('#usbAgree').onchange=usbPaint;
+ document.querySelectorAll('#usbMode button').forEach(b=>b.onclick=()=>{if(USB.running)return;USB.isoMode=b.dataset.v;usbPaint()});
+ $('#usbEd').onchange=e=>{USB.ed=+e.target.value;usbPaint()};
+ $('#usbPick').onclick=async()=>{if(USB.running)return;const b=$('#usbPick');b.disabled=true;try{const r=await api('/api/pickiso');if(r&&r.ok)USB.iso=r}catch(e){}b.disabled=false;usbPaint()};
+ $('#usbGo').onclick=async()=>{const d=USB.sel;if(!d||!$('#usbAgree').checked)return;USB.res=null;
+   const ok=USB.mode==='fmt'?await run('usbformat',{Disk:String(d.n),Uid:d.uid,Fs:USB.fs,Label:$('#usbLabel').value||''},$('#usbGo')):await run('usbiso',{Disk:String(d.n),Uid:d.uid,Mode:(USB.iso&&USB.iso.kind==='windows')?USB.isoMode:'installer',Index:String(USB.ed??'')},$('#usbGo'));
+   if(ok){USB.running=true;USB.prog={pct:0,stage:'prepare'}}else USB.res={ok:false,error:t('usb_busy')};usbPaint()};
+}
+
+/* aviso de versão nova: consulta a última release no GitHub ao abrir, no máximo 1x por dia.
+   Só avisa e abre a página de download; nada é baixado nem instalado sozinho. A edição Store não consulta (a loja atualiza). */
+const vCmp=(a,b)=>{a=String(a).replace(/^v/,'').split('.').map(n=>parseInt(n)||0);b=String(b).replace(/^v/,'').split('.').map(n=>parseInt(n)||0);for(let i=0;i<4;i++){const d=(a[i]||0)-(b[i]||0);if(d)return d}return 0};
+function paintUpd(){const b=document.getElementById('updBtn'),cur=S.info&&S.info.version,lt=store.get('updlatest','');if(!b)return;
+  const on=!!(cur&&lt&&!S.info.store&&vCmp(lt,cur)>0);b.style.display=on?'':'none';if(on)$('#updTxt').textContent=t('upd_avail',String(lt).replace(/^v/,''))}
+async function checkUpd(){if(Date.now()-store.get('updchk',0)<864e5)return;
+  try{const r=await fetch('https://api.github.com/repos/CleanPano/CleanPano/releases/latest',{cache:'no-store',headers:{Accept:'application/vnd.github+json'}});if(!r.ok)return;
+    const tag=String((await r.json()).tag_name||'');if(/^v?\d+(\.\d+){1,3}$/.test(tag)){store.set('updlatest',tag);store.set('updchk',Date.now());paintUpd()}}catch(e){}}
+{let asked=false;setInterval(()=>{paintUpd();if(!asked&&S.info&&S.info.version&&!S.info.store){asked=true;checkUpd()}},1500)}

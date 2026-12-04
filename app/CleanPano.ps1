@@ -915,8 +915,294 @@ $UiFile = Join-Path $UiDir 'index.html'
 $Mime = @{ js = 'text/javascript; charset=utf-8'; woff2 = 'font/woff2'; ico = 'image/x-icon'; png = 'image/png'; svg = 'image/svg+xml'; webp = 'image/webp'; css = 'text/css; charset=utf-8' }
 $ErrFile = Join-Path $LogDir 'server_error.txt'
 $script:CpuName = ((Get-CimInstance Win32_Processor | Select-Object -First 1).Name).Trim()
-$Tasks = @{ analyze = $J_Analyze; clean = $J_Clean; dism = $J_Dism; sfc = $J_Sfc; startup = $J_Startup; startupoff = $J_StartupOff; startupundo = $J_StartupUndo; startupset = $J_StartupSet; repair = $J_Repair; topproc = $J_TopProc; ping = $J_Ping; speed = $J_Speed; flushdns = $J_FlushDns; setdns = $J_SetDns; resetnet = $J_ResetNet; drivers = $J_Drivers; baddev = $J_BadDev; wusearch = $J_WUSearch; wuinstall = $J_WUInstall; winget = $J_Winget; restore = $J_Restore; optimize = $J_Optimize; hardware = $J_Hardware; webdrivers = $J_WebDrivers }
-$Titles = @{ analyze = 'Análise'; clean = 'Limpeza'; dism = 'Limpeza profunda (DISM)'; sfc = 'Verificação SFC'; startup = 'Programas de inicialização'; startupoff = 'Desativando inicialização'; startupset = 'Reativando programa'; startupundo = 'Reativando inicialização'; repair = 'Reparando o Windows'; topproc = 'Top 10 processos'; ping = 'Teste de ping'; speed = 'Teste de velocidade'; flushdns = 'Limpar cache DNS'; setdns = 'Trocar DNS'; resetnet = 'Reset de rede'; drivers = 'Listar drivers'; baddev = 'Dispositivos com problema'; wusearch = 'Buscar no Windows Update'; wuinstall = 'Instalar atualizações'; winget = 'winget'; restore = 'Ponto de restauração'; optimize = 'Otimizando'; hardware = 'Lendo hardware'; webdrivers = 'Drivers pela web' }
+
+# ===== Pendrives: formatar e gravar ISO =====
+# Segurança: só discos USB/SD que não sejam o disco do Windows. A tela manda número + UniqueId do pendrive;
+# aqui os dois são conferidos de novo antes de apagar qualquer coisa. O caminho do ISO nunca vem da tela:
+# é o arquivo escolhido na janela "Abrir" do próprio Windows (guardado no motor).
+$UsbCore = @'
+function Get-UsbTarget($num, $uid) {
+    $d = Get-Disk -Number ([int]$num) -ErrorAction Stop
+    if ([string]$d.BusType -notin 'USB', 'SD', 'MMC') { throw 'este disco não é um pendrive/cartão' }
+    if ($d.IsBoot -or $d.IsSystem) { throw 'este é o disco do Windows' }
+    if (-not $uid -or [string]$d.UniqueId -ne [string]$uid) { throw 'o pendrive mudou; atualize a lista e escolha de novo' }
+    $d
+}
+function Set-Prog($pct, [string]$stage) { $sync.Prog = @{ pct = [int]$pct; stage = $stage } }
+function Reset-UsbDisk($d, [string]$style) {
+    # diskpart "clean" + "convert": mais confiável que Clear-Disk/Initialize-Disk em pendrives (alguns ficam "já inicializados")
+    $n = [int]$d.Number
+    $dir = New-SafeDir; $f = Join-Path $dir 'dp.txt'
+    Set-Content -LiteralPath $f -Encoding ASCII -Value @("select disk $n", 'attributes disk clear readonly noerr', 'online disk noerr', 'clean', "convert $($style.ToLower())", 'rescan')
+    $out = & diskpart.exe /s $f 2>&1 | Out-String
+    $code = $LASTEXITCODE
+    Remove-Item -LiteralPath $dir -Recurse -Force -ErrorAction SilentlyContinue
+    Update-HostStorageCache -ErrorAction SilentlyContinue
+    Start-Sleep -Milliseconds 800
+    $d2 = Get-Disk -Number $n -ErrorAction Stop
+    if ($code -ne 0 -or [string]$d2.PartitionStyle -ne $style) {
+        $msg = (($out -split "`r?`n") | Where-Object { $_.Trim() } | Select-Object -Last 2) -join ' '
+        throw "não foi possível limpar o pendrive (diskpart $code): $msg"
+    }
+}
+# O serviço "Detecção de Hardware do Shell" é quem abre a janela "Formatar disco" do Windows quando surge uma unidade nova.
+# Fica pausado só enquanto o pendrive é preparado e volta no finally (se o app for fechado no meio, volta ao reiniciar o PC).
+function Suspend-FormatPrompt { $script:HwWasOn = $false; try { $sv = Get-Service ShellHWDetection -ErrorAction Stop; if ($sv.Status -eq 'Running') { Stop-Service ShellHWDetection -Force -ErrorAction Stop; $script:HwWasOn = $true } } catch {} }
+function Resume-FormatPrompt { if ($script:HwWasOn) { Start-Sleep -Seconds 2; Start-Service ShellHWDetection -ErrorAction SilentlyContinue; $script:HwWasOn = $false } }
+function Clean-Label([string]$l, [int]$max) { $l = ($l -replace '[^A-Za-z0-9 _-]', '').Trim(); if (-not $l) { $l = 'USB' }; if ($l.Length -gt $max) { $l = $l.Substring(0, $max) }; $l.ToUpper() }
+'@
+
+$J_UsbFormat = @'
+try {
+    Set-Prog 2 'prepare'
+    Suspend-FormatPrompt
+    $d = Get-UsbTarget $Disk $Uid
+    $fs = $(if ($Fs -in 'exFAT', 'NTFS', 'FAT32') { $Fs } else { 'exFAT' })
+    if ($fs -eq 'FAT32' -and $d.Size -gt 32GB) { throw 'FAT32 só em pendrives de até 32 GB; use exFAT' }
+    Log "Pendrive: formatando $($d.FriendlyName) ($([math]::Round($d.Size / 1GB, 1)) GB) em $fs"
+    Reset-UsbDisk $d $(if ($d.Size -gt 2TB) { 'GPT' } else { 'MBR' })
+    Set-Prog 40 'format'
+    # partição sem letra até estar formatada: com letra o Windows abre a janela "Formatar disco" dele por cima
+    $p = New-Partition -DiskNumber $d.Number -UseMaximumSize -ErrorAction Stop
+    $lab = Clean-Label $Label $(if ($fs -eq 'NTFS') { 32 } else { 11 })
+    $v = Format-Volume -Partition $p -FileSystem $fs -NewFileSystemLabel $lab -Confirm:$false -ErrorAction Stop
+    Add-PartitionAccessPath -DiskNumber $d.Number -PartitionNumber $p.PartitionNumber -AssignDriveLetter -ErrorAction SilentlyContinue
+    $p = Get-Partition -DiskNumber $d.Number -PartitionNumber $p.PartitionNumber
+    Set-Prog 100 'done'
+    Log "Pendrive pronto: $($p.DriveLetter): $fs '$lab'"
+    $sync.Result = @{ ok = $true; letter = [string]$p.DriveLetter }
+} catch { Log "Pendrive: erro: $($_.Exception.Message)"; $sync.Result = @{ ok = $false; error = $_.Exception.Message } }
+finally { Resume-FormatPrompt }
+'@
+
+$J_UsbIso = @'
+$mounted = $null
+try {
+    Set-Prog 1 'prepare'
+    $d = Get-UsbTarget $Disk $Uid
+    Suspend-FormatPrompt
+    $iso = Get-Item -LiteralPath $Iso -ErrorAction Stop
+    if ($iso.Extension -ne '.iso') { throw 'escolha um arquivo .iso' }
+    if ($iso.Length -gt $d.Size) { throw "o ISO ($([math]::Round($iso.Length / 1GB, 1)) GB) não cabe no pendrive ($([math]::Round($d.Size / 1GB, 1)) GB)" }
+    # o ISO não pode estar dentro do próprio pendrive que vai ser apagado
+    $isoDisk = $null; try { $isoDisk = (Get-Partition -DriveLetter $iso.FullName.Substring(0, 1) -ErrorAction Stop).DiskNumber } catch {}
+    if ($null -ne $isoDisk -and $isoDisk -eq $d.Number) { throw 'o ISO está dentro deste pendrive; copie o ISO para o PC primeiro' }
+    if ($Mode -eq 'wtg' -and $Kind -eq 'windows') {
+        # Windows portátil (Windows To Go): o Windows é instalado no pendrive e roda direto dele
+        if ($d.Size -lt 28GB) { throw 'o Windows portátil precisa de um pendrive de 32 GB ou mais' }
+        Log "Pendrive: instalando o Windows portátil ($($iso.Name), edição $Index) em $($d.FriendlyName). Pode levar de 20 a 90 minutos."
+        $mounted = Mount-DiskImage -ImagePath $iso.FullName -PassThru -ErrorAction Stop
+        $src = ((Get-Volume -DiskImage $mounted).DriveLetter + ':')
+        $img = @("$src\sources\install.wim", "$src\sources\install.esd") | Where-Object { Test-Path $_ } | Select-Object -First 1
+        if (-not $img) { throw 'install.wim não encontrado no ISO' }
+        Set-Prog 3 'format'
+        Reset-UsbDisk $d 'MBR'
+        # partição de boot FAT32 (UEFI e BIOS) + partição NTFS com o Windows
+        $pS = New-Partition -DiskNumber $d.Number -Size 350MB -IsActive -ErrorAction Stop
+        [void](Format-Volume -Partition $pS -FileSystem FAT32 -NewFileSystemLabel 'SYSTEM' -Confirm:$false -ErrorAction Stop)
+        $pW = New-Partition -DiskNumber $d.Number -UseMaximumSize -ErrorAction Stop
+        [void](Format-Volume -Partition $pW -FileSystem NTFS -NewFileSystemLabel 'WindowsUSB' -Confirm:$false -ErrorAction Stop)
+        foreach ($pp in $pS, $pW) { Add-PartitionAccessPath -DiskNumber $d.Number -PartitionNumber $pp.PartitionNumber -AssignDriveLetter -ErrorAction Stop }
+        $sL = [string](Get-Partition -DiskNumber $d.Number -PartitionNumber $pS.PartitionNumber).DriveLetter
+        $wL = [string](Get-Partition -DiskNumber $d.Number -PartitionNumber $pW.PartitionNumber).DriveLetter
+        if (-not $sL.Trim() -or -not $wL.Trim()) { throw 'o Windows não deu letra às partições do pendrive' }
+        $W = "$($wL):"
+        Set-Prog 5 'apply'
+        $dir = New-SafeDir; $lo = Join-Path $dir 'dism.log'
+        $dp = Start-Process dism.exe -ArgumentList @('/Apply-Image', "/ImageFile:$img", "/Index:$Index", "/ApplyDir:$W\") -WindowStyle Hidden -PassThru -RedirectStandardOutput $lo
+        $null = $dp.Handle
+        while (-not $dp.HasExited) {
+            Start-Sleep -Seconds 2
+            try {
+                $fsr = [IO.File]::Open($lo, 'Open', 'Read', 'ReadWrite'); $sr = New-Object IO.StreamReader($fsr); $tx = $sr.ReadToEnd() -replace "`0", ''; $sr.Close()
+                $mm = [regex]::Matches($tx, '(\d{1,3}(?:[.,]\d)?)%')
+                if ($mm.Count) { $pv = [double]($mm[$mm.Count - 1].Groups[1].Value -replace ',', '.'); Set-Prog (5 + [math]::Min(100, $pv) * 0.85) 'apply' }
+            } catch {}
+        }
+        $dp.WaitForExit()
+        if ($dp.ExitCode -ne 0) { throw "falha ao instalar o Windows no pendrive (DISM $($dp.ExitCode))" }
+        Set-Prog 91 'config'
+        # SAN policy 4: com o Windows rodando do pendrive, os discos internos do PC ficam desligados (protege os dados do PC)
+        $xml = Join-Path $dir 'san_policy.xml'
+        Set-Content -LiteralPath $xml -Encoding UTF8 -Value @"
+<?xml version="1.0" encoding="utf-8"?>
+<unattend xmlns="urn:schemas-microsoft-com:unattend">
+  <settings pass="offlineServicing">
+    <component name="Microsoft-Windows-PartitionManager" processorArchitecture="amd64" publicKeyToken="31bf3856ad364e35" language="neutral" versionScope="nonSxS" xmlns:wcm="http://schemas.microsoft.com/WMIConfig/2002/State" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">
+      <SanPolicy>4</SanPolicy>
+    </component>
+  </settings>
+</unattend>
+"@
+        $up = Start-Process dism.exe -ArgumentList @("/Image:$W\", "/Apply-Unattend:$xml") -WindowStyle Hidden -PassThru -Wait
+        if ($up.ExitCode -ne 0) { Log "Pendrive: aviso: política de discos não aplicada (DISM $($up.ExitCode))" }
+        # marca o sistema como portátil (Windows To Go)
+        & reg.exe load 'HKLM\CP_WTG' "$W\Windows\System32\config\SYSTEM" | Out-Null
+        if ($LASTEXITCODE -eq 0) {
+            & reg.exe add 'HKLM\CP_WTG\ControlSet001\Control' /v PortableOperatingSystem /t REG_DWORD /d 1 /f | Out-Null
+            [gc]::Collect(); Start-Sleep -Milliseconds 500
+            & reg.exe unload 'HKLM\CP_WTG' | Out-Null
+        }
+        Set-Prog 95 'boot'
+        $bcd = Join-Path $W 'Windows\System32\bcdboot.exe'; if (-not (Test-Path $bcd)) { $bcd = 'bcdboot.exe' }
+        $bp = Start-Process $bcd -ArgumentList @("$W\Windows", '/s', "$($sL):", '/f', 'ALL') -WindowStyle Hidden -PassThru -Wait
+        if ($bp.ExitCode -ne 0) { throw "falha ao gravar o boot (bcdboot $($bp.ExitCode))" }
+        Remove-PartitionAccessPath -DiskNumber $d.Number -PartitionNumber $pS.PartitionNumber -AccessPath "$($sL):\" -ErrorAction SilentlyContinue
+        Remove-Item -LiteralPath $dir -Recurse -Force -ErrorAction SilentlyContinue
+        Set-Prog 100 'done'
+        Log "Pendrive pronto: Windows portátil em $W (dê boot pelo pendrive)"
+        $sync.Result = @{ ok = $true; letter = $wL }
+    }
+    elseif ($Kind -eq 'windows') {
+        Log "Pendrive: gravando instalador do Windows ($($iso.Name)) em $($d.FriendlyName)"
+        $mounted = Mount-DiskImage -ImagePath $iso.FullName -PassThru -ErrorAction Stop
+        $src = ((Get-Volume -DiskImage $mounted).DriveLetter + ':')
+        $wim = Join-Path $src 'sources\install.wim'; $esd = Join-Path $src 'sources\install.esd'
+        if ((Test-Path $esd) -and (Get-Item $esd).Length -gt 4GB - 1) { throw 'install.esd maior que 4 GB: use um ISO oficial baixado do site da Microsoft' }
+        $total = (Get-ChildItem -LiteralPath $src -Recurse -File -Force | Measure-Object Length -Sum).Sum
+        if ($total -gt $d.Size) { throw 'os arquivos do Windows não cabem neste pendrive' }
+        Set-Prog 5 'format'
+        Reset-UsbDisk $d 'MBR'
+        # FAT32 é o que todo PC com UEFI consegue dar boot; o Windows só formata FAT32 até 32 GB
+        $size = [math]::Min([double]$d.Size - 2MB, 32GB - 1MB)
+        $p = New-Partition -DiskNumber $d.Number -Size ([uint64]([math]::Floor($size / 1MB) * 1MB)) -IsActive -ErrorAction Stop
+        [void](Format-Volume -Partition $p -FileSystem FAT32 -NewFileSystemLabel 'WININSTALL' -Confirm:$false -ErrorAction Stop)
+        Add-PartitionAccessPath -DiskNumber $d.Number -PartitionNumber $p.PartitionNumber -AssignDriveLetter -ErrorAction Stop
+        $p = Get-Partition -DiskNumber $d.Number -PartitionNumber $p.PartitionNumber
+        if (-not $p.DriveLetter) { throw 'o Windows não deu uma letra ao pendrive' }
+        $dst = "$($p.DriveLetter):"
+        $vol0 = Get-Volume -DriveLetter $p.DriveLetter
+        Set-Prog 10 'copy'
+        $big = (Test-Path $wim) -and (Get-Item $wim).Length -gt 4GB - 1
+        $rargs = @("$src\", "$dst\", '/E', '/R:1', '/W:1', '/NFL', '/NDL', '/NJH', '/NJS', '/NP')
+        if ($big) { $rargs += @('/XF', 'install.wim') }
+        $rp = Start-Process robocopy.exe -ArgumentList $rargs -WindowStyle Hidden -PassThru
+        $copyTotal = $(if ($big) { $total - (Get-Item $wim).Length } else { $total })
+        while (-not $rp.HasExited) {
+            Start-Sleep -Milliseconds 800
+            $v = Get-Volume -DriveLetter $p.DriveLetter -ErrorAction SilentlyContinue
+            if ($v -and $copyTotal -gt 0) { Set-Prog (10 + [math]::Min(1, ($vol0.SizeRemaining - $v.SizeRemaining) / $copyTotal) * $(if ($big) { 50 } else { 85 })) 'copy' }
+        }
+        if ($rp.ExitCode -ge 8) { throw "falha ao copiar os arquivos (robocopy $($rp.ExitCode))" }
+        if ($big) {
+            # arquivo maior que 4 GB não cabe em FAT32: o próprio DISM divide em partes .swm (método oficial da Microsoft)
+            Set-Prog 62 'split'
+            Log 'Pendrive: dividindo install.wim em partes (FAT32 não aceita arquivo > 4 GB)...'
+            $dp = Start-Process dism.exe -ArgumentList @('/Split-Image', "/ImageFile:$wim", "/SWMFile:$dst\sources\install.swm", '/FileSize:3800') -WindowStyle Hidden -PassThru -Wait
+            if ($dp.ExitCode -ne 0) { throw "falha ao dividir install.wim (DISM $($dp.ExitCode))" }
+        }
+        Set-Prog 96 'boot'
+        # setor de boot para PCs antigos (BIOS/Legacy); PCs com UEFI dão boot sem isso
+        $bs = Join-Path $src 'boot\bootsect.exe'
+        if (Test-Path $bs) { $bp = Start-Process $bs -ArgumentList @('/nt60', $dst, '/mbr', '/force') -WindowStyle Hidden -PassThru -Wait; if ($bp.ExitCode -ne 0) { Log 'Pendrive: boot BIOS/Legacy não aplicado (o boot UEFI funciona normalmente)' } }
+        Set-Prog 100 'done'
+        Log "Pendrive pronto: instalador do Windows em $dst"
+        $sync.Result = @{ ok = $true; letter = [string]$p.DriveLetter }
+    }
+    elseif ($Kind -eq 'hybrid') {
+        # ISOs de Linux (híbridos): cópia setor a setor, como o modo DD do Rufus / balenaEtcher
+        Log "Pendrive: gravando $($iso.Name) em $($d.FriendlyName) (setor a setor)"
+        Set-Prog 2 'format'
+        Reset-UsbDisk $d 'MBR'
+        Set-Disk -Number $d.Number -IsOffline $true -ErrorAction SilentlyContinue
+        if (-not ('CPRawDisk' -as [type])) {
+            Add-Type -TypeDefinition @"
+using System; using System.IO; using System.Runtime.InteropServices; using Microsoft.Win32.SafeHandles;
+public static class CPRawDisk {
+  [DllImport("kernel32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
+  static extern SafeFileHandle CreateFile(string name, uint access, uint share, IntPtr sa, uint disp, uint flags, IntPtr tmpl);
+  public static FileStream Open(int disk) {
+    SafeFileHandle h = CreateFile("\\\\.\\PhysicalDrive" + disk, 0xC0000000, 3, IntPtr.Zero, 3, 0x80000000, IntPtr.Zero);
+    if (h.IsInvalid) throw new System.ComponentModel.Win32Exception(Marshal.GetLastWin32Error());
+    return new FileStream(h, FileAccess.ReadWrite, 4096);
+  }
+}
+"@
+        }
+        $out = [CPRawDisk]::Open([int]$d.Number)
+        $in = [IO.File]::OpenRead($iso.FullName)
+        try {
+            $buf = New-Object byte[] (4MB); $done = 0L; $len = $in.Length; $last = -1
+            while (($r = $in.Read($buf, 0, $buf.Length)) -gt 0) {
+                if ($r % 512) { [Array]::Clear($buf, $r, 512 - ($r % 512)); $r += 512 - ($r % 512) }
+                $out.Write($buf, 0, $r); $done += $r
+                $pc = [int](3 + 95 * $done / $len); if ($pc -ne $last) { Set-Prog $pc 'write'; $last = $pc }
+            }
+            $out.Flush()
+        } finally { $in.Close(); $out.Close() }
+        Set-Disk -Number $d.Number -IsOffline $false -ErrorAction SilentlyContinue
+        Update-HostStorageCache -ErrorAction SilentlyContinue
+        Set-Prog 100 'done'
+        Log 'Pendrive pronto para dar boot.'
+        $sync.Result = @{ ok = $true }
+    }
+    else { throw 'tipo de ISO não suportado' }
+} catch {
+    Log "Pendrive: erro: $($_.Exception.Message)"
+    try { if ($d) { Set-Disk -Number $d.Number -IsOffline $false -ErrorAction SilentlyContinue } } catch {}
+    $sync.Result = @{ ok = $false; error = $_.Exception.Message }
+} finally {
+    if ($mounted) { Dismount-DiskImage -ImagePath $mounted.ImagePath -ErrorAction SilentlyContinue | Out-Null }
+    Resume-FormatPrompt
+}
+'@
+
+function Get-UsbDisks {
+    @(Get-Disk | Where-Object { [string]$_.BusType -in 'USB', 'SD', 'MMC' -and -not $_.IsBoot -and -not $_.IsSystem -and $_.Size -gt 0 } | Sort-Object Number | ForEach-Object {
+        $dn = $_.Number
+        $vols = @(Get-Partition -DiskNumber $dn -ErrorAction SilentlyContinue | Where-Object DriveLetter | ForEach-Object {
+            $v = Get-Volume -DriveLetter $_.DriveLetter -ErrorAction SilentlyContinue
+            @{ l = [string]$_.DriveLetter; label = [string]$v.FileSystemLabel; fs = [string]$v.FileSystem; size = [double]$v.Size; free = [double]$v.SizeRemaining }
+        })
+        @{ n = $dn; uid = [string]$_.UniqueId; name = [string]$_.FriendlyName; size = [double]$_.Size; bus = [string]$_.BusType; vols = $vols }
+    })
+}
+# janela "Abrir" do Windows para escolher o ISO; identifica se é instalador do Windows, ISO híbrido (Linux) ou macOS
+function Select-Iso {
+    $path = $null
+    $rs = [runspacefactory]::CreateRunspace(); $rs.ApartmentState = 'STA'; $rs.Open()
+    $ps = [powershell]::Create(); $ps.Runspace = $rs
+    [void]$ps.AddScript({
+        Add-Type -AssemblyName System.Windows.Forms
+        $own = New-Object System.Windows.Forms.Form -Property @{ TopMost = $true; ShowInTaskbar = $false; Width = 1; Height = 1; StartPosition = 'CenterScreen'; Opacity = 0 }
+        $own.Show(); $own.Activate()
+        $dl = New-Object System.Windows.Forms.OpenFileDialog -Property @{ Filter = 'ISO (*.iso)|*.iso'; Multiselect = $false; InitialDirectory = [Environment]::GetFolderPath('UserProfile') + '\Downloads' }
+        $r = $dl.ShowDialog($own); $own.Close()
+        if ($r -eq 'OK') { $dl.FileName }
+    })
+    try { $path = @($ps.Invoke())[0] } finally { $ps.Dispose(); $rs.Close() }
+    if (-not $path) { return @{ ok = $false } }
+    $f = Get-Item -LiteralPath $path
+    $kind = 'unknown'; $eds = @()
+    # ISO híbrido: tem tabela de partição (assinatura 55 AA) no primeiro setor
+    $hyb = $false
+    try { $fsr = [IO.File]::OpenRead($f.FullName); $b = New-Object byte[] 512; [void]$fsr.Read($b, 0, 512); $fsr.Close(); $hyb = ($b[510] -eq 0x55 -and $b[511] -eq 0xAA) } catch {}
+    $m = $null
+    try {
+        $m = Mount-DiskImage -ImagePath $f.FullName -PassThru -ErrorAction Stop
+        $l = (Get-Volume -DiskImage $m -ErrorAction Stop).DriveLetter
+        if ($l) {
+            $r = "$($l):\"
+            if ((Test-Path "$r\sources\install.wim") -or (Test-Path "$r\sources\install.esd")) {
+                $kind = 'windows'
+                $img = @("$r\sources\install.wim", "$r\sources\install.esd") | Where-Object { Test-Path $_ } | Select-Object -First 1
+                try { $eds = @(Get-WindowsImage -ImagePath $img -ErrorAction Stop | ForEach-Object { @{ i = [int]$_.ImageIndex; n = [string]$_.ImageName } }) } catch { $eds = @() }
+            }
+            elseif ((Test-Path "$r\System\Library\CoreServices\boot.efi") -or (Get-ChildItem -LiteralPath $r -Filter 'Install macOS*.app' -ErrorAction SilentlyContinue)) { $kind = 'mac' }
+        }
+    } catch {} finally { if ($m) { Dismount-DiskImage -ImagePath $f.FullName -ErrorAction SilentlyContinue | Out-Null } }
+    if ($kind -eq 'unknown' -and $hyb) { $kind = 'hybrid' }
+    $script:PickedEds = @($eds | ForEach-Object { $_.i })
+    if ($kind -in 'windows', 'hybrid') { $script:PickedIso = $f.FullName; $script:PickedKind = $kind } else { $script:PickedIso = $null; $script:PickedKind = $null }
+    Log "ISO escolhido: $($f.Name) ($kind)"
+    @{ ok = $true; name = $f.Name; size = [double]$f.Length; kind = $kind; eds = @($eds) }
+}
+
+$J_UsbFormat = $UsbCore + "`n" + $J_UsbFormat
+$J_UsbIso = $UsbCore + "`n" + $J_UsbIso
+
+$Tasks = @{ analyze = $J_Analyze; clean = $J_Clean; dism = $J_Dism; sfc = $J_Sfc; startup = $J_Startup; startupoff = $J_StartupOff; startupundo = $J_StartupUndo; startupset = $J_StartupSet; repair = $J_Repair; topproc = $J_TopProc; ping = $J_Ping; speed = $J_Speed; flushdns = $J_FlushDns; setdns = $J_SetDns; resetnet = $J_ResetNet; drivers = $J_Drivers; baddev = $J_BadDev; wusearch = $J_WUSearch; wuinstall = $J_WUInstall; winget = $J_Winget; restore = $J_Restore; optimize = $J_Optimize; hardware = $J_Hardware; webdrivers = $J_WebDrivers; usbformat = $J_UsbFormat; usbiso = $J_UsbIso }
+$Titles = @{ analyze = 'Análise'; clean = 'Limpeza'; dism = 'Limpeza profunda (DISM)'; sfc = 'Verificação SFC'; startup = 'Programas de inicialização'; startupoff = 'Desativando inicialização'; startupset = 'Reativando programa'; startupundo = 'Reativando inicialização'; repair = 'Reparando o Windows'; topproc = 'Top 10 processos'; ping = 'Teste de ping'; speed = 'Teste de velocidade'; flushdns = 'Limpar cache DNS'; setdns = 'Trocar DNS'; resetnet = 'Reset de rede'; drivers = 'Listar drivers'; baddev = 'Dispositivos com problema'; wusearch = 'Buscar no Windows Update'; wuinstall = 'Instalar atualizações'; winget = 'winget'; restore = 'Ponto de restauração'; optimize = 'Otimizando'; hardware = 'Lendo hardware'; webdrivers = 'Drivers pela web'; usbformat = 'Formatar pendrive'; usbiso = 'Gravar ISO no pendrive' }
 $script:Job = $null
 $script:Done = New-Object System.Collections.ArrayList
 $script:LastSeen = Get-Date
@@ -1063,6 +1349,7 @@ function Get-Info {
         version = $(try { (Get-Item (Join-Path $PSScriptRoot 'CleanPano.exe') -ErrorAction Stop).VersionInfo.FileVersion } catch { '' })
         installLang = $(try { ([string](Get-Content (Join-Path $DataDir 'install-lang.txt') -TotalCount 1 -ErrorAction Stop)).Trim() } catch { '' })
         laptop   = [bool](Get-CimInstance Win32_Battery -ErrorAction SilentlyContinue)
+        store    = [bool]$IsStore
         wuState  = $(try { [string](Get-Service wuauserv -ErrorAction Stop).StartType } catch { 'Unknown' })
     }
 }
@@ -1077,6 +1364,8 @@ $TaskVars = @{
     wuinstall  = @{ Type = @('Driver', 'Software') }
     winget     = @{ All = 'bool' }
     startupset = @{ Id = 'id' }
+    usbformat  = @{ Disk = 'id'; Uid = 'id'; Fs = @('exFAT', 'NTFS', 'FAT32'); Label = 'id' }
+    usbiso     = @{ Disk = 'id'; Uid = 'id'; Mode = @('installer', 'wtg'); Index = 'id' }
 }
 function Get-TaskVars([string]$task, $raw) {
     $out = @{}
@@ -1098,6 +1387,7 @@ function Start-Work([string]$task, [hashtable]$vars) {
     if ($script:Job -or -not $Tasks.ContainsKey($task)) { return $false }
     $sync.Result = $null
     $sync.Steps = $null
+    $sync.Prog = $null
     $rs = [runspacefactory]::CreateRunspace()
     $rs.ApartmentState = 'STA'
     $rs.Open()
@@ -1142,6 +1432,125 @@ function Send-Bytes($ctx, [byte[]]$b, [string]$type, [int]$code = 200) {
 }
 function Send-Json($ctx, $o) { Send-Bytes $ctx ([Text.Encoding]::UTF8.GetBytes((ConvertTo-Json -InputObject $o -Depth 8 -Compress))) 'application/json; charset=utf-8' }
 
+# ===== Sensores ao vivo (aba Sistema) =====
+# Só APIs do próprio Windows e o nvidia-smi que vem com o driver NVIDIA. Nenhum driver de kernel é instalado,
+# por isso temperatura do processador, voltagens e RPM das ventoinhas não aparecem.
+# A leitura roda em segundo plano (a janela não trava) e para sozinha 10 s depois que a tela deixa de pedir.
+$SenLib = @'
+$script:SenCache = @{}
+function Sen-Cached([string]$k, [int]$sec, [scriptblock]$sb) {
+    $c = $script:SenCache[$k]
+    if ($c -and ((Get-Date) - $c.t).TotalSeconds -lt $sec) { return $c.v }
+    $v = $null; try { $v = & $sb } catch {}
+    $script:SenCache[$k] = @{ t = Get-Date; v = $v }; $v
+}
+function SR([string]$k, $v, [string]$u, $a = @(), [string]$s = '') { $o = @{ k = $k; v = $(if ($null -eq $v) { $null } else { [math]::Round([double]$v, 1) }); u = $u; a = @($a) }; if ($s) { $o.s = $s }; $o }
+function Get-Sensors {
+    $groups = New-Object System.Collections.ArrayList
+    $inv = [Globalization.CultureInfo]::InvariantCulture
+    # processador: uso total, clock real (frequência nominal × % de desempenho) e uso de cada thread
+    try {
+        $cpuName = Sen-Cached 'cpuname' 3600 { ((Get-CimInstance Win32_Processor | Select-Object -First 1).Name).Trim() }
+        $pi = @(Get-CimInstance Win32_PerfFormattedData_Counters_ProcessorInformation -Property Name, PercentProcessorTime, PercentProcessorPerformance, ProcessorFrequency)
+        $tot = $pi | Where-Object Name -eq '_Total' | Select-Object -First 1
+        $rows = @()
+        if ($tot) {
+            $rows += SR 'sn_load' $tot.PercentProcessorTime '%'
+            if ($tot.ProcessorFrequency -gt 0) { $rows += SR 'sn_clock' ($tot.ProcessorFrequency * $tot.PercentProcessorPerformance / 100) 'MHz' }
+        }
+        $th = @($pi | Where-Object { $_.Name -match '^\d+,\d+$' } | Sort-Object { [int]($_.Name.Split(',')[0]) }, { [int]($_.Name.Split(',')[1]) })
+        $i = 0; foreach ($x in $th) { $i++; $rows += SR 'sn_thread' $x.PercentProcessorTime '%' @($i) }
+        if ($rows.Count) { [void]$groups.Add(@{ id = 'cpu'; cat = 'cpu'; name = $cpuName; rows = $rows }) }
+    } catch {}
+    # memória
+    try {
+        $os = Get-CimInstance Win32_OperatingSystem -Property TotalVisibleMemorySize, FreePhysicalMemory
+        $tk = [double]$os.TotalVisibleMemorySize; $fk = [double]$os.FreePhysicalMemory
+        if ($tk -gt 0) { [void]$groups.Add(@{ id = 'ram'; cat = 'ram'; name = ('{0:N1} GB' -f ($tk / 1MB)); rows = @((SR 'sn_load' ((1 - $fk / $tk) * 100) '%'), (SR 'sn_used' (($tk - $fk) / 1MB) 'GB'), (SR 'sn_free' ($fk / 1MB) 'GB')) }) }
+    } catch {}
+    # placa de vídeo NVIDIA: nvidia-smi (vem junto com o driver)
+    $hasNv = $false
+    try {
+        $smi = Sen-Cached 'smipath' 3600 { $c = Get-Command nvidia-smi -ErrorAction SilentlyContinue; if ($c) { $c.Source } else { $p = Join-Path $env:SystemRoot 'System32\nvidia-smi.exe'; if (Test-Path $p) { $p } else { '' } } }
+        if ($smi) {
+            $out = @(& $smi --query-gpu=name,temperature.gpu,utilization.gpu,clocks.gr,clocks.mem,fan.speed,power.draw,memory.used,memory.total --format=csv,noheader,nounits 2>$null)
+            $gi = 0
+            foreach ($ln in $out) {
+                $c = @($ln.Split(',') | ForEach-Object { $_.Trim() }); if ($c.Count -lt 9) { continue }
+                $n = { param($s) $d = 0.0; if ([double]::TryParse($s, [Globalization.NumberStyles]::Float, $inv, [ref]$d)) { $d } else { $null } }
+                $t = & $n $c[1]
+                $rows = @((SR 'sn_temp' $t '°C' @() $(if ($t -ge 83) { 'warn' } else { '' })), (SR 'sn_load' (& $n $c[2]) '%'), (SR 'sn_core' (& $n $c[3]) 'MHz'), (SR 'sn_mem' (& $n $c[4]) 'MHz'))
+                $fan = & $n $c[5]; if ($null -ne $fan) { $rows += SR 'sn_fan' $fan '%' }
+                $pw = & $n $c[6]; if ($null -ne $pw) { $rows += SR 'sn_power' $pw 'W' }
+                $mu = & $n $c[7]; $mt = & $n $c[8]; if ($null -ne $mu) { $rows += SR 'sn_vram' $mu 'MB' }; if ($mu -and $mt) { $rows += SR 'sn_vramp' ($mu / $mt * 100) '%' }
+                [void]$groups.Add(@{ id = "nv$gi"; cat = 'gpu'; name = $c[0]; rows = $rows }); $gi++; $hasNv = $true
+            }
+        }
+    } catch {}
+    # outras placas (AMD/Intel): uso 3D e memória dedicada pelos contadores de GPU do Windows
+    if (-not $hasNv) {
+        try {
+            $gname = Sen-Cached 'gpuname' 3600 { @(Get-CimInstance Win32_VideoController | Where-Object { $_.Name -notmatch 'Basic|Remote|Virtual|Mirror|Parsec|Meta|Indirect' } | Select-Object -ExpandProperty Name)[0] }
+            $eng = @(Get-CimInstance Win32_PerfFormattedData_GPUPerformanceCounters_GPUEngine -Filter "Name LIKE '%engtype_3D'" -Property Name, UtilizationPercentage)
+            if ($eng.Count -and $gname) {
+                $byL = @{}; foreach ($e in $eng) { if ($e.Name -match 'luid_(0x[0-9a-f]+_0x[0-9a-f]+)') { $byL[$Matches[1]] += [double]$e.UtilizationPercentage } }
+                $load = [math]::Min(100, (@($byL.Values) | Measure-Object -Maximum).Maximum)
+                $rows = @(SR 'sn_load' $load '%')
+                $mem = @(Get-CimInstance Win32_PerfFormattedData_GPUPerformanceCounters_GPUAdapterMemory -Property DedicatedUsage)
+                $du = ($mem | Measure-Object DedicatedUsage -Maximum).Maximum; if ($du -gt 0) { $rows += SR 'sn_vram' ($du / 1MB) 'MB' }
+                [void]$groups.Add(@{ id = 'gpu0'; cat = 'gpu'; name = $gname; rows = $rows })
+            }
+        } catch {}
+    }
+    # discos: temperatura e desgaste (SMART pelo Windows, lido a cada 30 s) + atividade ao vivo
+    try {
+        $dk = Sen-Cached 'disks' 30 { @(Get-PhysicalDisk | ForEach-Object { $rc = $_ | Get-StorageReliabilityCounter -ErrorAction SilentlyContinue; @{ n = [string]$_.DeviceId; name = $_.FriendlyName; ssd = ([string]$_.MediaType -eq 'SSD'); bus = [string]$_.BusType; t = $rc.Temperature; w = $rc.Wear } }) }
+        $pd = @(Get-CimInstance Win32_PerfFormattedData_PerfDisk_PhysicalDisk -Property Name, PercentDiskTime, DiskReadBytesPersec, DiskWriteBytesPersec)
+        foreach ($d in $dk) {
+            $rows = @()
+            if ($d.t) { $lim = $(if ($d.bus -eq 'NVMe') { 70 } else { 60 }); $rows += SR 'sn_temp' $d.t '°C' @() $(if ($d.t -ge $lim) { 'warn' } else { '' }) }
+            $p = $pd | Where-Object { $_.Name -match ('^' + $d.n + '( |$)') } | Select-Object -First 1
+            if ($p) { $rows += SR 'sn_act' ([math]::Min(100, [double]$p.PercentDiskTime)) '%'; $rows += SR 'sn_read' ($p.DiskReadBytesPersec / 1MB) 'MB/s'; $rows += SR 'sn_write' ($p.DiskWriteBytesPersec / 1MB) 'MB/s' }
+            if ($d.ssd -and $null -ne $d.w) { $rows += SR 'sn_wear' $d.w '%' @() $(if ($d.w -ge 80) { 'warn' } else { '' }) }
+            if ($rows.Count) { [void]$groups.Add(@{ id = "disk$($d.n)"; cat = 'disk'; name = $d.name; rows = $rows }) }
+        }
+    } catch {}
+    # rede: download e upload ao vivo da placa mais usada
+    try {
+        $ni = @(Get-CimInstance Win32_PerfFormattedData_Tcpip_NetworkInterface -Property Name, BytesReceivedPersec, BytesSentPersec | Where-Object { $_.Name -notmatch 'isatap|Teredo|Loopback|vEthernet|Virtual|Pseudo' } | Sort-Object { [double]$_.BytesReceivedPersec + [double]$_.BytesSentPersec } -Descending)
+        if ($ni.Count) { $n0 = $ni[0]; [void]$groups.Add(@{ id = 'net'; cat = 'net'; name = ($n0.Name -replace '\[|\]', ''); rows = @((SR 'sn_down' ($n0.BytesReceivedPersec * 8 / 1MB) 'Mbps'), (SR 'sn_up' ($n0.BytesSentPersec * 8 / 1MB) 'Mbps')) }) }
+    } catch {}
+    # bateria (notebook): carga, desgaste, ciclos e potência
+    try {
+        $bs = Sen-Cached 'batstatic' 60 {
+            $des = (Get-CimInstance -Namespace root\wmi -ClassName BatteryStaticData -ErrorAction Stop | Select-Object -First 1).DesignedCapacity
+            $full = (Get-CimInstance -Namespace root\wmi -ClassName BatteryFullChargedCapacity -ErrorAction Stop | Select-Object -First 1).FullChargedCapacity
+            $cyc = (Get-CimInstance -Namespace root\wmi -ClassName BatteryCycleCount -ErrorAction SilentlyContinue | Select-Object -First 1).CycleCount
+            @{ des = [double]$des; full = [double]$full; cyc = $cyc }
+        }
+        if ($bs -and $bs.full -gt 0) {
+            $st = Get-CimInstance -Namespace root\wmi -ClassName BatteryStatus -ErrorAction Stop | Select-Object -First 1
+            $rows = @(SR 'sn_charge' ([math]::Min(100, $st.RemainingCapacity / $bs.full * 100)) '%')
+            if ($bs.des -gt 0) { $w = [math]::Max(0, (1 - $bs.full / $bs.des) * 100); $rows += SR 'sn_wear' $w '%' @() $(if ($w -ge 40) { 'warn' } else { '' }) }
+            if ($bs.cyc -gt 0) { $rows += SR 'sn_cycles' $bs.cyc '' }
+            $mw = $(if ($st.Charging) { $st.ChargeRate } elseif (-not $st.PowerOnline) { $st.DischargeRate } else { 0 })
+            if ($mw -gt 0) { $rows += SR $(if ($st.Charging) { 'sn_chg' } else { 'sn_dis' }) ($mw / 1000) 'W' }
+            [void]$groups.Add(@{ id = 'bat'; cat = 'bat'; name = $(if ($st.PowerOnline) { 'AC' } else { 'DC' }); rows = $rows })
+        }
+    } catch {}
+    @{ at = (Get-Date -f 'HH:mm:ss'); groups = @($groups) }
+}
+while (((Get-Date) - $sync.SenAsked).TotalSeconds -lt 10) { try { $sync.Sen = Get-Sensors } catch {}; Start-Sleep -Milliseconds 1800 }
+'@
+function Start-Sensors {
+    $sync.SenAsked = Get-Date
+    if ($script:SenJob -and -not $script:SenJob.H.IsCompleted) { return }
+    if ($script:SenJob) { try { [void]$script:SenJob.PS.EndInvoke($script:SenJob.H) } catch {}; $script:SenJob.PS.Dispose(); $script:SenJob.RS.Close() }
+    $rs = [runspacefactory]::CreateRunspace(); $rs.Open(); $rs.SessionStateProxy.SetVariable('sync', $sync)
+    $ps = [powershell]::Create(); $ps.Runspace = $rs; [void]$ps.AddScript($SenLib)
+    $script:SenJob = @{ PS = $ps; RS = $rs; H = $ps.BeginInvoke() }
+}
+
 function Handle($ctx) {
     $req = $ctx.Request
     $q = $req.QueryString
@@ -1167,6 +1576,9 @@ function Handle($ctx) {
         '/api/ping' { Send-Json $ctx @{ ok = $true } }
         '/api/info' { Send-Json $ctx (Get-Info) }
         '/api/netinfo' { Send-Json $ctx (Get-NetDetails) }
+        '/api/usb' { Send-Json $ctx @{ disks = @(Get-UsbDisks) } }
+        '/api/pickiso' { Send-Json $ctx (Select-Iso) }
+        '/api/sensors' { $script:LastSeen = Get-Date; Start-Sensors; Send-Json $ctx $(if ($sync.Sen) { $sync.Sen } else { @{ at = ''; groups = @() } }) }
         '/api/poll' {
             $script:LastSeen = Get-Date
             $script:LastPoll = Get-Date
@@ -1177,11 +1589,14 @@ function Handle($ctx) {
             while ($sync.Q.TryDequeue([ref]$l)) { [void]$lines.Add($l) }
             $done = @($script:Done.ToArray())
             $script:Done.Clear()
-            Send-Json $ctx @{ busy = [bool]$script:Job; task = $(if ($script:Job) { $script:Job.Title } else { '' }); key = $(if ($script:Job) { $script:Job.Task } else { '' }); lines = @($lines.ToArray()); done = $done; steps = $(if ($sync.Steps) { @($sync.Steps | ForEach-Object { @{ id = $_.id; name = $_.name; state = $_.state; detail = $_.detail } }) } else { $null }) }
+            Send-Json $ctx @{ busy = [bool]$script:Job; task = $(if ($script:Job) { $script:Job.Title } else { '' }); key = $(if ($script:Job) { $script:Job.Task } else { '' }); lines = @($lines.ToArray()); done = $done; prog = $sync.Prog; steps = $(if ($sync.Steps) { @($sync.Steps | ForEach-Object { @{ id = $_.id; name = $_.name; state = $_.state; detail = $_.detail } }) } else { $null }) }
         }
         '/api/run' {
             $body = (New-Object IO.StreamReader($req.InputStream, [Text.Encoding]::UTF8)).ReadToEnd() | ConvertFrom-Json
             $vars = Get-TaskVars ([string]$body.task) $body.vars
+            # o ISO é sempre o arquivo escolhido na janela do Windows, nunca um caminho mandado pela tela
+            if ([string]$body.task -eq 'usbiso' -and $null -ne $vars) { if ($script:PickedIso) { $vars.Iso = $script:PickedIso; $vars.Kind = $script:PickedKind } else { $vars = $null } }
+            if ($null -ne $vars -and [string]$body.task -eq 'usbiso' -and $vars.Mode -eq 'wtg') { $ix = 0; if ($script:PickedKind -ne 'windows' -or -not [int]::TryParse([string]$vars.Index, [ref]$ix) -or $ix -notin @($script:PickedEds)) { $vars = $null } else { $vars.Index = $ix } }
             Send-Json $ctx @{ ok = ($null -ne $vars -and (Start-Work ([string]$body.task) $vars)) }
         }
         '/api/startupkeep' {

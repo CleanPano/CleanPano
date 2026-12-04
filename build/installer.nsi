@@ -5,7 +5,7 @@ Target amd64-unicode
 !include "MUI2.nsh"
 !include "x64.nsh"
 !define APP "CleanPano"
-!define VER "1.16.3"
+!define VER "1.20.0"
 !define PUB "CleanPano"
 !define UNKEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\CleanPano"
 Name "${APP}"
@@ -19,7 +19,7 @@ ManifestDPIAware true
 ManifestSupportedOS all
 SetFont "Segoe UI" 9
 XPStyle on
-VIProductVersion "1.16.3.0"
+VIProductVersion "1.20.0.0"
 VIAddVersionKey /LANG=0 "ProductName" "${APP}"
 VIAddVersionKey /LANG=0 "FileDescription" "${APP} Setup"
 VIAddVersionKey /LANG=0 "FileVersion" "${VER}"
@@ -187,6 +187,86 @@ LangString Need64 ${LANG_TURKISH} "CleanPano 64 bit Windows 10 veya 11 gerektiri
 LangString Need64 ${LANG_TAMIL} "CleanPano க்கு 64-பிட் Windows 10 அல்லது 11 தேவை."
 LangString Need64 ${LANG_VIETNAMESE} "CleanPano cần Windows 10 hoặc 11 bản 64-bit."
 LangString Need64 ${LANG_KOREAN} "CleanPano에는 64비트 Windows 10 또는 11이 필요합니다."
+LangString SecMW ${LANG_PORTUGUESEBR} "Instalar também o MiniWin: janelas lado a lado (baixa do GitHub)"
+LangString SecMW ${LANG_ENGLISH} "Also install MiniWin: tiling windows (GitHub download)"
+LangString SecMW ${LANG_SPANISH} "Instalar también MiniWin: ventanas en mosaico (descarga de GitHub)"
+LangString SecMW ${LANG_SIMPCHINESE} "同时安装 MiniWin：窗口平铺（从 GitHub 下载）"
+LangString SecMW ${LANG_HINDI} "MiniWin भी इंस्टॉल करें: विंडो टाइलिंग (GitHub से डाउनलोड)"
+LangString SecMW ${LANG_ARABIC} "ثبّت أيضًا MiniWin: تجانب النوافذ (تنزيل من GitHub)"
+LangString SecMW ${LANG_FRENCH} "Installer aussi MiniWin : fenêtres en mosaïque (téléchargement GitHub)"
+LangString SecMW ${LANG_BENGALI} "MiniWin-ও ইনস্টল করুন: উইন্ডো টাইলিং (GitHub থেকে ডাউনলোড)"
+LangString SecMW ${LANG_RUSSIAN} "Также установить MiniWin: тайлинг окон (загрузка с GitHub)"
+LangString SecMW ${LANG_INDONESIAN} "Pasang juga MiniWin: penataan jendela (unduh dari GitHub)"
+LangString SecMW ${LANG_URDU} "MiniWin بھی انسٹال کریں: ونڈو ٹائلنگ (GitHub سے ڈاؤن لوڈ)"
+LangString SecMW ${LANG_GERMAN} "Auch MiniWin installieren: Fenster-Tiling (Download von GitHub)"
+LangString SecMW ${LANG_JAPANESE} "MiniWin もインストール：ウィンドウ タイリング（GitHub からダウンロード）"
+LangString SecMW ${LANG_PUNJABI} "MiniWin ਵੀ ਇੰਸਟਾਲ ਕਰੋ: ਵਿੰਡੋ ਟਾਈਲਿੰਗ (GitHub ਤੋਂ ਡਾਊਨਲੋਡ)"
+LangString SecMW ${LANG_MARATHI} "MiniWin देखील इंस्टॉल करा: विंडो टाइलिंग (GitHub वरून डाउनलोड)"
+LangString SecMW ${LANG_TELUGU} "MiniWin కూడా ఇన్‌స్టాల్ చేయండి: విండో టైలింగ్ (GitHub నుండి డౌన్‌లోడ్)"
+LangString SecMW ${LANG_TURKISH} "MiniWin'i de yükle: pencere döşeme (GitHub'dan indirilir)"
+LangString SecMW ${LANG_TAMIL} "MiniWin-ஐயும் நிறுவு: சாளர டைலிங் (GitHub பதிவிறக்கம்)"
+LangString SecMW ${LANG_VIETNAMESE} "Cài thêm MiniWin: xếp cửa sổ (tải từ GitHub)"
+LangString SecMW ${LANG_KOREAN} "MiniWin도 설치: 창 타일링 (GitHub에서 다운로드)"
+LangString SecCWV ${LANG_PORTUGUESEBR} "Instalar também o CleanWinVista: dock para Windows 11 (baixa do GitHub)"
+LangString SecCWV ${LANG_ENGLISH} "Also install CleanWinVista: dock for Windows 11 (GitHub download)"
+LangString SecCWV ${LANG_SPANISH} "Instalar también CleanWinVista: dock para Windows 11 (descarga de GitHub)"
+LangString SecCWV ${LANG_SIMPCHINESE} "同时安装 CleanWinVista：Windows 11 程序坞（从 GitHub 下载）"
+LangString SecCWV ${LANG_HINDI} "CleanWinVista भी इंस्टॉल करें: Windows 11 के लिए डॉक (GitHub से डाउनलोड)"
+LangString SecCWV ${LANG_ARABIC} "ثبّت أيضًا CleanWinVista: شريط Dock لنظام Windows 11 (تنزيل من GitHub)"
+LangString SecCWV ${LANG_FRENCH} "Installer aussi CleanWinVista : dock pour Windows 11 (téléchargement GitHub)"
+LangString SecCWV ${LANG_BENGALI} "CleanWinVista-ও ইনস্টল করুন: Windows 11-এর ডক (GitHub থেকে ডাউনলোড)"
+LangString SecCWV ${LANG_RUSSIAN} "Также установить CleanWinVista: док для Windows 11 (загрузка с GitHub)"
+LangString SecCWV ${LANG_INDONESIAN} "Pasang juga CleanWinVista: dock untuk Windows 11 (unduh dari GitHub)"
+LangString SecCWV ${LANG_URDU} "CleanWinVista بھی انسٹال کریں: Windows 11 کے لیے ڈاک (GitHub سے ڈاؤن لوڈ)"
+LangString SecCWV ${LANG_GERMAN} "Auch CleanWinVista installieren: Dock für Windows 11 (Download von GitHub)"
+LangString SecCWV ${LANG_JAPANESE} "CleanWinVista もインストール：Windows 11 用ドック（GitHub からダウンロード）"
+LangString SecCWV ${LANG_PUNJABI} "CleanWinVista ਵੀ ਇੰਸਟਾਲ ਕਰੋ: Windows 11 ਲਈ ਡੌਕ (GitHub ਤੋਂ ਡਾਊਨਲੋਡ)"
+LangString SecCWV ${LANG_MARATHI} "CleanWinVista देखील इंस्टॉल करा: Windows 11 साठी डॉक (GitHub वरून डाउनलोड)"
+LangString SecCWV ${LANG_TELUGU} "CleanWinVista కూడా ఇన్‌స్టాల్ చేయండి: Windows 11 కోసం డాక్ (GitHub నుండి డౌన్‌లోడ్)"
+LangString SecCWV ${LANG_TURKISH} "CleanWinVista'yı da yükle: Windows 11 için dock (GitHub'dan indirilir)"
+LangString SecCWV ${LANG_TAMIL} "CleanWinVista-ஐயும் நிறுவு: Windows 11-க்கான டாக் (GitHub பதிவிறக்கம்)"
+LangString SecCWV ${LANG_VIETNAMESE} "Cài thêm CleanWinVista: dock cho Windows 11 (tải từ GitHub)"
+LangString SecCWV ${LANG_KOREAN} "CleanWinVista도 설치: Windows 11용 독 (GitHub에서 다운로드)"
+LangString SibDl ${LANG_PORTUGUESEBR} "Baixando do GitHub:"
+LangString SibDl ${LANG_ENGLISH} "Downloading from GitHub:"
+LangString SibDl ${LANG_SPANISH} "Descargando de GitHub:"
+LangString SibDl ${LANG_SIMPCHINESE} "正在从 GitHub 下载："
+LangString SibDl ${LANG_HINDI} "GitHub से डाउनलोड हो रहा है:"
+LangString SibDl ${LANG_ARABIC} "جارٍ التنزيل من GitHub:"
+LangString SibDl ${LANG_FRENCH} "Téléchargement depuis GitHub :"
+LangString SibDl ${LANG_BENGALI} "GitHub থেকে ডাউনলোড হচ্ছে:"
+LangString SibDl ${LANG_RUSSIAN} "Загрузка с GitHub:"
+LangString SibDl ${LANG_INDONESIAN} "Mengunduh dari GitHub:"
+LangString SibDl ${LANG_URDU} "GitHub سے ڈاؤن لوڈ ہو رہا ہے:"
+LangString SibDl ${LANG_GERMAN} "Download von GitHub:"
+LangString SibDl ${LANG_JAPANESE} "GitHub からダウンロード中："
+LangString SibDl ${LANG_PUNJABI} "GitHub ਤੋਂ ਡਾਊਨਲੋਡ ਹੋ ਰਿਹਾ ਹੈ:"
+LangString SibDl ${LANG_MARATHI} "GitHub वरून डाउनलोड होत आहे:"
+LangString SibDl ${LANG_TELUGU} "GitHub నుండి డౌన్‌లోడ్ అవుతోంది:"
+LangString SibDl ${LANG_TURKISH} "GitHub'dan indiriliyor:"
+LangString SibDl ${LANG_TAMIL} "GitHub-இலிருந்து பதிவிறக்கப்படுகிறது:"
+LangString SibDl ${LANG_VIETNAMESE} "Đang tải từ GitHub:"
+LangString SibDl ${LANG_KOREAN} "GitHub에서 다운로드 중:"
+LangString SibFail ${LANG_PORTUGUESEBR} "Não foi possível baixar o"
+LangString SibFail ${LANG_ENGLISH} "Could not download"
+LangString SibFail ${LANG_SPANISH} "No se pudo descargar"
+LangString SibFail ${LANG_SIMPCHINESE} "无法下载"
+LangString SibFail ${LANG_HINDI} "डाउनलोड नहीं हो सका:"
+LangString SibFail ${LANG_ARABIC} "تعذّر تنزيل"
+LangString SibFail ${LANG_FRENCH} "Impossible de télécharger"
+LangString SibFail ${LANG_BENGALI} "ডাউনলোড করা যায়নি:"
+LangString SibFail ${LANG_RUSSIAN} "Не удалось загрузить"
+LangString SibFail ${LANG_INDONESIAN} "Tidak dapat mengunduh"
+LangString SibFail ${LANG_URDU} "ڈاؤن لوڈ نہیں ہو سکا:"
+LangString SibFail ${LANG_GERMAN} "Download fehlgeschlagen:"
+LangString SibFail ${LANG_JAPANESE} "ダウンロードできませんでした："
+LangString SibFail ${LANG_PUNJABI} "ਡਾਊਨਲੋਡ ਨਹੀਂ ਹੋ ਸਕਿਆ:"
+LangString SibFail ${LANG_MARATHI} "डाउनलोड करता आले नाही:"
+LangString SibFail ${LANG_TELUGU} "డౌన్‌లోడ్ చేయలేకపోయాం:"
+LangString SibFail ${LANG_TURKISH} "İndirilemedi:"
+LangString SibFail ${LANG_TAMIL} "பதிவிறக்க முடியவில்லை:"
+LangString SibFail ${LANG_VIETNAMESE} "Không tải được"
+LangString SibFail ${LANG_KOREAN} "다운로드할 수 없습니다:"
 LangString LangCode ${LANG_PORTUGUESEBR} "pt"
 LangString LangCode ${LANG_ENGLISH} "en"
 LangString LangCode ${LANG_SPANISH} "es"
@@ -207,6 +287,11 @@ LangString LangCode ${LANG_TURKISH} "tr"
 LangString LangCode ${LANG_TAMIL} "ta"
 LangString LangCode ${LANG_VIETNAMESE} "vi"
 LangString LangCode ${LANG_KOREAN} "ko"
+
+; ---- outros apps do mesmo autor (MiniWin, CleanWinVista): ver build\siblings.nsh
+!define SIB_SELF "CleanPano"
+!define SIB_DEELEVATE
+!include "siblings.nsh"
 
 ; ---- imagens nítidas: o Windows estica os bitmaps do instalador sem suavizar; aqui a arte em 4x
 ; ---- é reduzida com filtro de qualidade (HALFTONE) para o tamanho exato do controle, em qualquer escala.
@@ -299,6 +384,13 @@ Function .onInit
   ${EndIf}
   SetRegView 64
   !insertmacro MUI_LANGDLL_DISPLAY
+  Call SibInit
+FunctionEnd
+
+; outros apps do mesmo autor (opcionais): abrem depois que este assistente fecha
+Function .onGUIEnd
+  !insertmacro SIB_RUN $SibRun1
+  !insertmacro SIB_RUN $SibRun2
 FunctionEnd
 
 Function .onInstSuccess
@@ -360,6 +452,24 @@ Section "$(SecDesk)" SEC_DESK
   SetShellVarContext all
   CreateShortCut "$DESKTOP\CleanPano.lnk" "$INSTDIR\CleanPano.exe" "" "$INSTDIR\CleanPano.exe" 0
 SectionEnd
+
+; opcionais e desmarcados: baixam a última versão do GitHub só se o usuário marcar
+Section /o "$(SecMW)" SEC_MW
+  !insertmacro SIB_DOWNLOAD "MiniWin" "ElChefZ/MiniWin" "MiniWin-Setup" $SibRun1
+SectionEnd
+
+Section /o "$(SecCWV)" SEC_CWV
+  !insertmacro SIB_DOWNLOAD "CleanWinVista" "CleanPano/CleanWinVista" "CleanWinVista-Setup" $SibRun2
+SectionEnd
+
+; aparecem sempre (se o app já estiver instalado, serve para atualizar); o CleanWinVista só no Windows 11
+Function SibInit
+  StrCpy $SibRun1 ""
+  StrCpy $SibRun2 ""
+  ${IfNot} ${AtLeastBuild} 22000
+    !insertmacro SIB_HIDE ${SEC_CWV}
+  ${EndIf}
+FunctionEnd
 
 Function un.onInit
   SetRegView 64

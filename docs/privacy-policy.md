@@ -4,7 +4,7 @@ title: CleanPano Privacy Policy
 
 # CleanPano Privacy Policy
 
-Last updated: November 11, 2026
+Last updated: December 3, 2026
 
 CleanPano is a free, open-source PC cleaner and optimizer for Windows 10 and 11. This policy explains what the app does with data. The source code is public at [github.com/CleanPano/CleanPano](https://github.com/CleanPano/CleanPano), so everything below can be checked.
 
@@ -13,7 +13,7 @@ CleanPano is a free, open-source PC cleaner and optimizer for Windows 10 and 11.
 - CleanPano has **no telemetry, no analytics, no ads and no user accounts**.
 - The developer does **not collect, sell or share** personal data.
 - Cleaning, repair and hardware checks run **locally on your PC**.
-- The app connects to the internet **only for the features listed below**, and only when you use them.
+- The app connects to the internet **only for the features listed below**, and only when you use them (the one exception is the once-a-day check for a new CleanPano version, which sends nothing about you).
 
 ## Data stored on your PC
 
@@ -30,6 +30,7 @@ Any server you connect to can see your IP address, as with any website. CleanPan
 
 | Feature | Connects to | What is sent | When |
 |---|---|---|---|
+| New version check | `api.github.com` (GitHub, Microsoft) | A plain request for the latest CleanPano release number; nothing about you or your PC is sent. If a newer version exists, the app only shows a notice with a link to the download page; it never downloads or installs anything by itself | When the app opens, at most once a day (not in the Microsoft Store edition) |
 | Public IP shown on the Network tab | `api.ipify.org` | A plain request; the service replies with your public IP address, which is shown to you and not stored or forwarded | When network details are loaded |
 | Ping test | `1.1.1.1` (Cloudflare), `8.8.8.8` and `google.com` (Google) | Standard ping packets | When you run the test |
 | Speed test | `speed.cloudflare.com` | A request for a test file | When you run the test |
@@ -75,6 +76,7 @@ Questions about privacy: open an issue at [github.com/CleanPano/CleanPano/issues
 - O CleanPano **não tem telemetria, análise de uso, anúncios nem conta de usuário**. O desenvolvedor **não coleta, não vende e não compartilha** dados pessoais.
 - A limpeza, o reparo e a leitura de hardware rodam **no seu PC**. Configurações e o registro de atividades ficam só no computador.
 - O app usa a internet **apenas nos recursos que precisam dela**: mostrar o IP público (ipify), teste de ping e de velocidade (Cloudflare e Google), busca e download de drivers (Microsoft e NVIDIA, com os identificadores de hardware necessários), extrator 7-Zip, atualização de programas pelo winget e o DNS que você escolher.
+- **Aviso de versão nova**: ao abrir, no máximo 1x por dia, o app consulta no GitHub qual é a versão mais recente, sem enviar nada sobre você. Se houver versão nova, só mostra um aviso com link para a página de download; nunca baixa nem instala nada sozinho.
 - **Reportar bug ou sugestão** envia, só quando você clica em Enviar, o texto digitado, seu e-mail (se informado), a versão do app, a versão do Windows e o idioma, pelo serviço Web3Forms.
 - **Doações** são opcionais; o app apenas mostra um endereço Bitcoin e não envia dados.
 - A **permissão de administrador** é usada só para limpar e reparar o sistema, criar ponto de restauração, mudar o DNS, gerenciar a inicialização e instalar atualizações.
@@ -86,6 +88,7 @@ A versão completa, em inglês, está acima e é a que vale em caso de dúvida.
 - CleanPano **no tiene telemetría, analítica, anuncios ni cuentas de usuario**. El desarrollador **no recopila, no vende y no comparte** datos personales.
 - La limpieza, la reparación y la lectura de hardware se ejecutan **en tu PC**. La configuración y el registro de actividad se guardan solo en el equipo.
 - La app usa internet **solo en las funciones que lo necesitan**: mostrar la IP pública (ipify), pruebas de ping y de velocidad (Cloudflare y Google), búsqueda y descarga de controladores (Microsoft y NVIDIA, con los identificadores de hardware necesarios), extractor 7-Zip, actualización de programas con winget y el DNS que elijas.
+- **Aviso de nueva versión**: al abrir, como máximo 1 vez al día, la app consulta en GitHub cuál es la versión más reciente, sin enviar nada sobre ti. Si hay una versión nueva, solo muestra un aviso con un enlace a la página de descarga; nunca descarga ni instala nada por sí sola.
 - **Reportar error o sugerencia** envía, solo cuando pulsas Enviar, el texto escrito, tu correo (si lo indicas), la versión de la app, la versión de Windows y el idioma, mediante el servicio Web3Forms.
 - **Las donaciones** son opcionales; la app solo muestra una dirección de Bitcoin y no envía datos.
 - El **permiso de administrador** se usa solo para limpiar y reparar el sistema, crear un punto de restauración, cambiar el DNS, gestionar el inicio e instalar actualizaciones.

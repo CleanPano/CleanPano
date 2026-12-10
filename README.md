@@ -14,7 +14,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/CleanPano/CleanPano/releases/latest/download/CleanPano-Setup.exe"><img src="https://img.shields.io/badge/%E2%AC%87%20Download%20for%20Windows-CleanPano-2ea44f?style=for-the-badge&logo=windows11&logoColor=white" alt="Download CleanPano for Windows" height="40"></a>
+  <a href="https://github.com/CleanPano/CleanPano/releases/latest/download/CleanPano-Setup.exe"><img src="https://img.shields.io/badge/Download%20for%20Windows-CleanPano-2ea44f?style=for-the-badge" alt="Download CleanPano for Windows" height="40"></a>
   <br>
   <sub>Free · Windows 10 and 11 (64-bit) · about 1 MB · always the latest version</sub>
 </p>

@@ -1105,7 +1105,6 @@ try {
         Log "Pendrive: gravando $($iso.Name) em $($d.FriendlyName) (setor a setor)"
         Set-Prog 2 'format'
         Reset-UsbDisk $d 'MBR'
-        Set-Disk -Number $d.Number -IsOffline $true -ErrorAction SilentlyContinue
         if (-not ('CPRawDisk' -as [type])) {
             Add-Type -TypeDefinition @"
 using System; using System.IO; using System.Runtime.InteropServices; using Microsoft.Win32.SafeHandles;
@@ -1123,13 +1122,21 @@ public static class CPRawDisk {
         $out = [CPRawDisk]::Open([int]$d.Number)
         $in = [IO.File]::OpenRead($iso.FullName)
         try {
-            $buf = New-Object byte[] (4MB); $done = 0L; $len = $in.Length; $last = -1
-            while (($r = $in.Read($buf, 0, $buf.Length)) -gt 0) {
-                if ($r % 512) { [Array]::Clear($buf, $r, 512 - ($r % 512)); $r += 512 - ($r % 512) }
+            # o Windows bloqueia gravação em setores de uma unidade montada; por isso o começo do pendrive
+            # (tabela de partições) é gravado por último e o Windows não monta nada no meio da gravação
+            function Read-Full($st, [byte[]]$b) { $t = 0; while ($t -lt $b.Length) { $n = $st.Read($b, $t, $b.Length - $t); if ($n -le 0) { break }; $t += $n }; $t }
+            function Pad512([byte[]]$b, [int]$n) { if ($n % 512) { $m = 512 - ($n % 512); [Array]::Clear($b, $n, $m); $n += $m }; $n }
+            $len = $in.Length; $last = -1
+            $head = New-Object byte[] (4MB); $hn = Pad512 $head (Read-Full $in $head); $done = [long]$hn
+            $buf = New-Object byte[] (4MB)
+            $out.Position = $head.Length
+            while (($r = Read-Full $in $buf) -gt 0) {
+                $r = Pad512 $buf $r
                 $out.Write($buf, 0, $r); $done += $r
-                $pc = [int](3 + 95 * $done / $len); if ($pc -ne $last) { Set-Prog $pc 'write'; $last = $pc }
+                $pc = [int](3 + 94 * [math]::Min(1, $done / $len)); if ($pc -ne $last) { Set-Prog $pc 'write'; $last = $pc }
             }
             $out.Flush()
+            $out.Position = 0; $out.Write($head, 0, $hn); $out.Flush()
         } finally { $in.Close(); $out.Close() }
         Set-Disk -Number $d.Number -IsOffline $false -ErrorAction SilentlyContinue
         Update-HostStorageCache -ErrorAction SilentlyContinue

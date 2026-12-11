@@ -58,8 +58,15 @@ There is also:
 - **PC health score**, light and dark themes, 20 languages, and an option to optimize automatically when Windows starts
 
 <p align="center">
-  <img src="images/optimizing.png" width="49%" alt="CleanPano while optimizing">
-  <img src="images/system.png" width="49%" alt="CleanPano system and hardware page">
+  <img src="images/cleanup.png" width="49%" alt="CleanPano Cleanup page: files found by category, with the size of each">
+  <img src="images/performance.png" width="49%" alt="CleanPano Performance page: startup programs and Windows repair">
+</p>
+<p align="center">
+  <img src="images/network.png" width="49%" alt="CleanPano Network page: ping, speed test and DNS switching">
+  <img src="images/drivers.png" width="49%" alt="CleanPano Drivers page: driver and app updates from the web and winget">
+</p>
+<p align="center">
+  <img src="images/system.png" width="49%" alt="CleanPano System page: hardware details such as memory channels and CPU overclock">
 </p>
 
 ### How to install

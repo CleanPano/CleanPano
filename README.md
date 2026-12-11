@@ -118,7 +118,14 @@ News and updates: [@CleanPano on X](https://x.com/CleanPano).
 CleanPano is free and stays free. Donations are optional:
 
 - **GitHub Sponsors:** use the **Sponsor** button at the top of this page.
-- **Bitcoin (BTC, Native SegWit):** `bc1qnkpm79xsymwn0w6gyq7hthrhd247r9pcysqs2w` (also shown in the app under **Support the project**). Send only Bitcoin to this address.
+- **Crypto** (also shown in the app under **Support the project**):
+
+| Coin | Network | Address |
+|---|---|---|
+| **Bitcoin (BTC)** | Bitcoin (Native SegWit) | `bc1qnkpm79xsymwn0w6gyq7hthrhd247r9pcysqs2w` |
+| **Ethereum (ETH)** and ERC-20 tokens (USDT, USDC) | Ethereum, Base, Arbitrum | `0xaaee7cd8a131bca4372ef14823a9dfe12f2108e3` |
+
+Send each coin only to its own address and network.
 
 ---
 

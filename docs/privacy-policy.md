@@ -51,7 +51,7 @@ Reports sent through the form are used only to fix problems and improve CleanPan
 
 ## Donations
 
-Donations are optional. The app only displays a Bitcoin address and a QR code; it does not send any data when you donate. Bitcoin transactions are public on the blockchain by design.
+Donations are optional. The app only displays Bitcoin and Ethereum addresses and QR codes; it does not send any data when you donate. Blockchain transactions are public by design.
 
 ## Why CleanPano asks for administrator permission
 
@@ -78,7 +78,7 @@ Questions about privacy: open an issue at [github.com/CleanPano/CleanPano/issues
 - O app usa a internet **apenas nos recursos que precisam dela**: mostrar o IP público (ipify), teste de ping e de velocidade (Cloudflare e Google), busca e download de drivers (Microsoft e NVIDIA, com os identificadores de hardware necessários), extrator 7-Zip, atualização de programas pelo winget e o DNS que você escolher.
 - **Aviso de versão nova**: ao abrir, no máximo 1x por dia, o app consulta no GitHub qual é a versão mais recente, sem enviar nada sobre você. Se houver versão nova, só mostra um aviso com link para a página de download; nunca baixa nem instala nada sozinho.
 - **Reportar bug ou sugestão** envia, só quando você clica em Enviar, o texto digitado, seu e-mail (se informado), a versão do app, a versão do Windows e o idioma, pelo serviço Web3Forms.
-- **Doações** são opcionais; o app apenas mostra um endereço Bitcoin e não envia dados.
+- **Doações** são opcionais; o app apenas mostra endereços Bitcoin e Ethereum e não envia dados.
 - A **permissão de administrador** é usada só para limpar e reparar o sistema, criar ponto de restauração, mudar o DNS, gerenciar a inicialização e instalar atualizações.
 
 A versão completa, em inglês, está acima e é a que vale em caso de dúvida.
@@ -90,7 +90,7 @@ A versão completa, em inglês, está acima e é a que vale em caso de dúvida.
 - La app usa internet **solo en las funciones que lo necesitan**: mostrar la IP pública (ipify), pruebas de ping y de velocidad (Cloudflare y Google), búsqueda y descarga de controladores (Microsoft y NVIDIA, con los identificadores de hardware necesarios), extractor 7-Zip, actualización de programas con winget y el DNS que elijas.
 - **Aviso de nueva versión**: al abrir, como máximo 1 vez al día, la app consulta en GitHub cuál es la versión más reciente, sin enviar nada sobre ti. Si hay una versión nueva, solo muestra un aviso con un enlace a la página de descarga; nunca descarga ni instala nada por sí sola.
 - **Reportar error o sugerencia** envía, solo cuando pulsas Enviar, el texto escrito, tu correo (si lo indicas), la versión de la app, la versión de Windows y el idioma, mediante el servicio Web3Forms.
-- **Las donaciones** son opcionales; la app solo muestra una dirección de Bitcoin y no envía datos.
+- **Las donaciones** son opcionales; la app solo muestra direcciones de Bitcoin y Ethereum y no envía datos.
 - El **permiso de administrador** se usa solo para limpiar y reparar el sistema, crear un punto de restauración, cambiar el DNS, gestionar el inicio e instalar actualizaciones.
 
 La versión completa, en inglés, está arriba y es la que prevalece en caso de duda.

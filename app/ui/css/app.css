@@ -75,7 +75,7 @@ body.busy #orb{pointer-events:none}
 .log .h{color:var(--ink);font-weight:700}
 .log .ok{color:var(--green-d)}
 .log .er{color:var(--red)}
-.hwgrid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px}
+.hwgrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(340px,1fr));gap:14px}
 .hw{position:relative;display:grid;grid-template-columns:52px minmax(0,1fr);gap:16px;padding:18px 20px;border-radius:20px;background:#F7F7F3;transition:transform .3s cubic-bezier(.2,.8,.2,1),box-shadow .3s,background .3s}
 .hw:hover{background:#fff;transform:translateY(-3px);box-shadow:0 16px 34px rgba(17,20,18,.09),inset 0 0 0 1px #E3E6DF}
 .hw .hi{width:52px;height:52px;border-radius:16px;display:grid;place-items:center;transition:transform .4s cubic-bezier(.2,.8,.2,1.4)}
@@ -89,7 +89,7 @@ body.busy #orb{pointer-events:none}
 .seg{display:inline-flex;background:#F1F1EC;border-radius:99px;padding:3px;gap:2px}
 .seg button{border:0;background:none;font:inherit;font-size:12.5px;font-weight:600;color:var(--mut);padding:5px 12px;border-radius:99px;cursor:pointer}
 .seg button.on{background:var(--dark);color:#fff}
-.sgrid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px;align-items:start;overflow:auto;scrollbar-width:none;min-height:0}
+.sgrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(340px,1fr));gap:14px;align-items:start;overflow:auto;scrollbar-width:none;min-height:0}
 .sgrid::-webkit-scrollbar{display:none}
 .sgrid .snote,.sgrid .empty{grid-column:1/-1}
 .snote{font-size:12px;color:var(--light);margin:2px 4px 0}
@@ -233,7 +233,12 @@ html.dark .don-top{color:#000}
 .don-b svg{color:var(--green)}
 .up-b{color:#fff;background:var(--green-d);border-color:var(--green-d);text-decoration:none}.up-b svg{color:#fff}.up-b:hover{color:#fff;filter:brightness(1.08)}
 .dlg.don{width:520px}
-.dlg.don p{margin-bottom:16px}
+.dlg.don p{margin-bottom:14px}
+.donseg{display:inline-flex;gap:4px;padding:4px;border-radius:99px;background:#F6F6F1;margin-bottom:12px}
+.donseg button{border:0;background:none;font:inherit;font-size:12.5px;font-weight:600;color:var(--mut);padding:5px 14px;border-radius:99px;cursor:pointer;transition:background .2s,color .2s}
+.donseg button.on{background:var(--green);color:#0B1A10}
+html.dark .donseg{background:#0c0f13}
+html.dark .donseg button.on{color:#000}
 .donbox{display:flex;gap:18px;align-items:center;background:#F6F6F1;border-radius:18px;padding:16px;margin-bottom:14px}
 .donbox img{width:132px;height:132px;flex:none;border-radius:10px}
 .doninfo{min-width:0;display:flex;flex-direction:column;gap:10px;align-items:flex-start}

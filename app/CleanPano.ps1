@@ -721,8 +721,9 @@ try {
 
 $J_Optimize = @'
 $plan = @()
-if ($DoRestore) { $plan += , @('restore', 'Ponto de restauração') }
+# navegadores primeiro: no início com o Windows o usuário ainda não abriu o navegador; depois do ponto de restauração já estaria usando
 $plan += , @('browsers', 'Cache dos navegadores')
+if ($DoRestore) { $plan += , @('restore', 'Ponto de restauração') }
 $plan += , @('temp', 'Arquivos temporários')
 $plan += , @('logs', 'Logs e relatórios de erro')
 $plan += , @('system', 'Caches do Windows e lixeira')
@@ -1240,18 +1241,68 @@ function Register-Boot {
         Log 'Inicialização automática ligada (1 min após entrar no Windows)'
     } catch { Log "Erro ao ligar a inicialização automática: $($_.Exception.Message)" }
 }
-function Show-Toast($title, $text) {
+function Show-Toast($title, $text, $url) {
     try {
         [void][Windows.UI.Notifications.ToastNotificationManager, Windows.UI.Notifications, ContentType = WindowsRuntime]
         [void][Windows.Data.Xml.Dom.XmlDocument, Windows.Data.Xml.Dom.XmlDocument, ContentType = WindowsRuntime]
         $x = New-Object Windows.Data.Xml.Dom.XmlDocument
-        $x.LoadXml("<toast><visual><binding template='ToastGeneric'><text>$([Security.SecurityElement]::Escape($title))</text><text>$([Security.SecurityElement]::Escape($text))</text></binding></visual></toast>")
+        $la = $(if ($url) { " activationType='protocol' launch='$([Security.SecurityElement]::Escape($url))'" } else { '' })
+        $x.LoadXml("<toast$la><visual><binding template='ToastGeneric'><text>$([Security.SecurityElement]::Escape($title))</text><text>$([Security.SecurityElement]::Escape($text))</text></binding></visual></toast>")
         $app = '{1AC14E77-02E7-4E5D-B744-2EB1AE5198B7}\WindowsPowerShell\v1.0\powershell.exe'
         [Windows.UI.Notifications.ToastNotificationManager]::CreateToastNotifier($app).Show([Windows.UI.Notifications.ToastNotification]::new($x))
     } catch {}
 }
 
 $script:BootRun = $false
+# ---- versão nova no GitHub: o motor consulta (também no modo bandeja, sem janela aberta), no máximo a cada 12 h.
+#      Só avisa (notificação do Windows + botão no app); nada é baixado nem instalado sozinho. Edição Store não consulta.
+$UpdFile = Join-Path $DataDir 'update.json'
+$UpdPage = 'https://github.com/CleanPano/CleanPano/releases/latest'
+$script:Latest = ''; $script:UpdTask = $null
+function Get-AppVer { try { (Get-Item (Join-Path $PSScriptRoot 'CleanPano.exe') -ErrorAction Stop).VersionInfo.FileVersion } catch { '' } }
+function Compare-Ver([string]$a, [string]$b) {
+    $x = @($a.TrimStart('v').Split('.') | ForEach-Object { [int]("0$_" -replace '\D', '') }); $y = @($b.TrimStart('v').Split('.') | ForEach-Object { [int]("0$_" -replace '\D', '') })
+    for ($i = 0; $i -lt 4; $i++) { $d = $(if ($i -lt $x.Count) { $x[$i] } else { 0 }) - $(if ($i -lt $y.Count) { $y[$i] } else { 0 }); if ($d) { return $d } }
+    0
+}
+function Get-UpdState { try { Get-Content $UpdFile -Raw -Encoding UTF8 -ErrorAction Stop | ConvertFrom-Json } catch { [pscustomobject]@{ chk = 0; latest = ''; notified = '' } } }
+function Save-UpdState($s) { try { $s | ConvertTo-Json -Compress | Set-Content $UpdFile -Encoding UTF8 } catch {} }
+function Start-UpdCheck {
+    if ($IsStore) { return }
+    $s = Get-UpdState
+    if ($s.latest -match '^v?\d+(\.\d+){1,3}$') { $script:Latest = [string]$s.latest }
+    if (([DateTimeOffset]::UtcNow.ToUnixTimeSeconds() - [int64]$s.chk) -lt 43200) { Notify-Upd; return }
+    try {
+        [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
+        $wc = New-Object Net.WebClient; $wc.Encoding = [Text.Encoding]::UTF8
+        $wc.Headers.Add('User-Agent', 'CleanPano-UpdateCheck'); $wc.Headers.Add('Accept', 'application/vnd.github+json')
+        $script:UpdTask = $wc.DownloadStringTaskAsync('https://api.github.com/repos/CleanPano/CleanPano/releases/latest')
+    } catch { $script:UpdTask = $null }
+}
+function Finish-UpdCheck {
+    if (-not $script:UpdTask -or -not $script:UpdTask.IsCompleted) { return }
+    $t = $script:UpdTask; $script:UpdTask = $null
+    if ($t.Status -ne 'RanToCompletion') { return }
+    try { $tag = [string](($t.Result | ConvertFrom-Json).tag_name) } catch { return }
+    if ($tag -notmatch '^v?\d+(\.\d+){1,3}$') { return }
+    $s = Get-UpdState
+    $script:Latest = $tag
+    Save-UpdState ([pscustomobject]@{ chk = [DateTimeOffset]::UtcNow.ToUnixTimeSeconds(); latest = $tag; notified = [string]$s.notified })
+    Notify-Upd
+}
+function Notify-Upd {
+    $cur = Get-AppVer
+    if (-not $script:Latest -or -not $cur -or (Compare-Ver $script:Latest $cur) -le 0) { return }
+    $s = Get-UpdState
+    if ([string]$s.notified -eq $script:Latest) { return }
+    $v = $script:Latest.TrimStart('v'); $L = (Get-Settings).lang
+    $msg = @{ pt = @("CleanPano $v disponível", 'Clique aqui para baixar a versão nova no GitHub.'); en = @("CleanPano $v available", 'Click here to download the new version from GitHub.'); es = @("CleanPano $v disponible", 'Haz clic aquí para descargar la nueva versión en GitHub.') }
+    $m = $(if ($msg.ContainsKey($L)) { $msg[$L] } else { $msg.en })
+    Show-Toast $m[0] $m[1] $UpdPage
+    Log "Versão nova disponível: $v (instalada: $cur)"
+    $s | Add-Member -NotePropertyName notified -NotePropertyValue $script:Latest -Force
+    Save-UpdState $s
+}
 $script:TrayAttached = $false
 $script:LastFreed = ''
 $script:LastPoll = $null
@@ -1346,7 +1397,8 @@ function Get-Info {
         winget   = [bool](Get-Command winget -ErrorAction SilentlyContinue)
         cats     = @(@((Get-Targets).Name) + 'Lixeira')
         hwKnown  = (Test-Path (Join-Path $DataDir 'hardware.json'))
-        version = $(try { (Get-Item (Join-Path $PSScriptRoot 'CleanPano.exe') -ErrorAction Stop).VersionInfo.FileVersion } catch { '' })
+        version = (Get-AppVer)
+        latest   = $script:Latest
         installLang = $(try { ([string](Get-Content (Join-Path $DataDir 'install-lang.txt') -TotalCount 1 -ErrorAction Stop)).Trim() } catch { '' })
         laptop   = [bool](Get-CimInstance Win32_Battery -ErrorAction SilentlyContinue)
         store    = [bool]$IsStore
@@ -1648,6 +1700,7 @@ try {
     $listener.Prefixes.Add("http://127.0.0.1:$Port/")
     $listener.Start()
     Log "CleanPano pronto (porta $Port)"
+    Start-UpdCheck
     try { $tk = Get-ScheduledTask -TaskName 'CleanPano' -ErrorAction Stop; if (("$($tk.Actions[0].Execute) $($tk.Actions[0].Arguments)") -notlike "*$(Get-BootTarget)*") { Register-Boot } } catch {}
     if ($Boot) {
         $script:BootMode = $true
@@ -1661,6 +1714,7 @@ try {
         $t = $listener.GetContextAsync()
         while (-not $t.Wait(300)) {
             Check-Work
+            Finish-UpdCheck
             $idle = ((Get-Date) - $script:LastSeen).TotalSeconds
             if (-not $script:Job -and (($script:QuitAt -and (Get-Date) -gt $script:QuitAt) -or $idle -gt 120)) { $stop = $true; break }
         }

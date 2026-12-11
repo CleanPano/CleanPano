@@ -22,10 +22,12 @@ function magnet(el){
 
 const BASE=APP.baseW||1440,BASEH=APP.baseH||900;
 function fit(){
-  const z=Math.max(.5,Math.min(1.7,innerWidth/BASE,innerHeight/BASEH)),app=$('#app');
+  // janela maior que o desenho (ex.: maximizada): só parte do espaço vira zoom, o resto vira área útil (mais conteúdo à vista)
+  const r=Math.min(innerWidth/BASE,innerHeight/BASEH),z=Math.max(.5,Math.min(1.7,r>1?1+(r-1)*.4:r)),app=$('#app');
   app.style.zoom=z;app.style.width=(innerWidth/z)+'px';app.style.height=(innerHeight/z)+'px';
   const so=$('#solid');if(so)so.style.zoom=z;
-  document.querySelectorAll('.dlg').forEach(d=>d.style.zoom=Math.min(z,innerHeight/(d.classList.contains('tbl')?800:400)));
+  document.querySelectorAll('.dlg').forEach(d=>{const tb=d.classList.contains('tbl'),dz=Math.min(z,innerHeight/(tb?800:400));d.style.zoom=dz;
+    if(tb){d.style.width=Math.round(innerWidth*.92/dz)+'px';d.style.height=Math.round(innerHeight*.9/dz)+'px'}});
   window.__zoom=z;
   if(window.syncSolid)requestAnimationFrame(syncSolid);
 }

@@ -98,8 +98,9 @@
 <div class="fbnote" id="fbNote"></div>
 <div class="row"><button class="btn ghost" data-fx="#111412" id="fbX" data-t="cancel"></button><button class="btn green" data-fx="#3DDC6B" id="fbSend"></button></div></div></div>
 <div class="mask" id="m3"><div class="dlg don"><h4 data-t="don_title"></h4><p data-t="don_msg"></p>
-<div class="donbox"><img src="img/btc-qr.svg" alt="QR"><div class="doninfo"><span class="dontag">Bitcoin (BTC) · Native SegWit</span><code id="donAddr">bc1qnkpm79xsymwn0w6gyq7hthrhd247r9pcysqs2w</code><button class="btn green" data-fx="#3DDC6B" id="donCopy"></button></div></div>
-<div class="donwarn"><b data-t="don_warn_t"></b><span data-t="don_warn"></span></div>
+<div class="donseg" id="donSeg"><button class="on" data-c="btc">Bitcoin</button><button data-c="eth">Ethereum</button></div>
+<div class="donbox"><img id="donQR" src="img/btc-qr.svg" alt="QR"><div class="doninfo"><span class="dontag" id="donTag">Bitcoin (BTC) · Native SegWit</span><code id="donAddr">bc1qnkpm79xsymwn0w6gyq7hthrhd247r9pcysqs2w</code><button class="btn green" data-fx="#3DDC6B" id="donCopy"></button></div></div>
+<div class="donwarn"><b id="donWT" data-t="don_warn_t"></b><span id="donW" data-t="don_warn"></span></div>
 <div class="row"><button class="btn ghost" data-fx="#111412" id="donX" data-t="don_close"></button></div></div></div>
 <div class="mask" id="m2"><div class="dlg tbl"><div class="ch"><h3 id="tT"></h3><div style="display:flex;gap:10px"><input id="tQ"><button class="btn ghost round" data-fx="#111412" id="tX" data-i="x"></button></div></div><div class="tw"><table id="tb"></table></div></div></div>
 

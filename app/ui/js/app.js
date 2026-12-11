@@ -88,7 +88,7 @@ function applyStatic(){
 }
 
 /* ================= plano do botão ================= */
-const PLAN=[['restore','restore'],['browsers'],['temp'],['logs'],['system'],['net','net'],['hw','@hw'],['gpu','gpu'],['drivers','drivers'],['winget','winget'],['dism','dism']];
+const PLAN=[['browsers'],['restore','restore'],['temp'],['logs'],['system'],['net','net'],['hw','@hw'],['gpu','gpu'],['drivers','drivers'],['winget','winget'],['dism','dism']];
 const optOn=o=>!o||(o==='@hw'?(S.opts.gpu||S.opts.drivers):S.opts[o]);
 const enabledPlan=()=>PLAN.filter(p=>optOn(p[1]));
 let syncT;const syncSettings=()=>{clearTimeout(syncT);syncT=setTimeout(()=>api('/api/settings',{opts:S.opts,lang:LANG}).catch(()=>{}),400)};
@@ -470,7 +470,10 @@ $('#tX').onclick=()=>$('#m2').classList.remove('on');
    catch(e){note('fb_err','bad')}
    busy=false;paint()}}}
 /* doação */
-{const m=$('#m3'),c=$('#donCopy'),lab=()=>c.textContent=t('don_copy');$('#donBtn').onclick=$('#donTop').onclick=()=>{lab();m.classList.add('on')};$('#donX').onclick=()=>m.classList.remove('on');m.onclick=e=>{if(e.target===m)m.classList.remove('on')};
+{const m=$('#m3'),c=$('#donCopy'),lab=()=>c.textContent=t('don_copy');const D={btc:['img/btc-qr.svg','Bitcoin (BTC) · Native SegWit','bc1qnkpm79xsymwn0w6gyq7hthrhd247r9pcysqs2w','don_warn_t','don_warn'],eth:['img/eth-qr.svg','Ethereum (ETH) · ERC-20','0xaaee7cd8a131bca4372ef14823a9dfe12f2108e3','don_warn_t_eth','don_warn_eth']};
+ const pick=k=>{const d=D[k];$('#donQR').src=d[0];$('#donTag').textContent=d[1];$('#donAddr').textContent=d[2];$('#donWT').dataset.t=d[3];$('#donWT').textContent=t(d[3]);$('#donW').dataset.t=d[4];$('#donW').textContent=t(d[4]);document.querySelectorAll('#donSeg button').forEach(b=>b.classList.toggle('on',b.dataset.c===k));lab()};
+ document.querySelectorAll('#donSeg button').forEach(b=>b.onclick=()=>pick(b.dataset.c));
+ $('#donBtn').onclick=$('#donTop').onclick=()=>{pick('btc');m.classList.add('on')};$('#donX').onclick=()=>m.classList.remove('on');m.onclick=e=>{if(e.target===m)m.classList.remove('on')};
  c.onclick=()=>{const a=$('#donAddr').textContent.trim();const ok=()=>{c.textContent=t('copied');setTimeout(lab,1800)};navigator.clipboard.writeText(a).then(ok).catch(()=>{const r=document.createRange();r.selectNodeContents($('#donAddr'));const g=getSelection();g.removeAllRanges();g.addRange(r);try{document.execCommand('copy');ok()}catch(e){}})}}
 document.addEventListener('keydown',e=>{if(e.key==='Escape'){$('#m2').classList.remove('on');$('#m3').classList.remove('on');$('#m4').classList.remove('on');$('#lang').classList.remove('open')}});
 magnet($('#hMain'));magnet($('#bigGo'));
@@ -574,12 +577,12 @@ function usbDone(r){USB.running=false;USB.prog=null;USB.res=r||{ok:false};$('#us
    if(ok){USB.running=true;USB.prog={pct:0,stage:'prepare'}}else USB.res={ok:false,error:t('usb_busy')};usbPaint()};
 }
 
-/* aviso de versão nova: consulta a última release no GitHub ao abrir, no máximo 1x por dia.
+/* aviso de versão nova: consulta a última release no GitHub ao abrir e enquanto aberto, no máximo a cada 12 h (o motor também consulta, inclusive na bandeja).
    Só avisa e abre a página de download; nada é baixado nem instalado sozinho. A edição Store não consulta (a loja atualiza). */
 const vCmp=(a,b)=>{a=String(a).replace(/^v/,'').split('.').map(n=>parseInt(n)||0);b=String(b).replace(/^v/,'').split('.').map(n=>parseInt(n)||0);for(let i=0;i<4;i++){const d=(a[i]||0)-(b[i]||0);if(d)return d}return 0};
-function paintUpd(){const b=document.getElementById('updBtn'),cur=S.info&&S.info.version,lt=store.get('updlatest','');if(!b)return;
+function paintUpd(){const b=document.getElementById('updBtn'),cur=S.info&&S.info.version,lt=[store.get('updlatest',''),S.info&&S.info.latest||''].sort((x,y)=>vCmp(y,x))[0];if(!b)return;
   const on=!!(cur&&lt&&!S.info.store&&vCmp(lt,cur)>0);b.style.display=on?'':'none';if(on)$('#updTxt').textContent=t('upd_avail',String(lt).replace(/^v/,''))}
-async function checkUpd(){if(Date.now()-store.get('updchk',0)<864e5)return;
+async function checkUpd(){if(Date.now()-store.get('updchk',0)<432e5)return;
   try{const r=await fetch('https://api.github.com/repos/CleanPano/CleanPano/releases/latest',{cache:'no-store',headers:{Accept:'application/vnd.github+json'}});if(!r.ok)return;
     const tag=String((await r.json()).tag_name||'');if(/^v?\d+(\.\d+){1,3}$/.test(tag)){store.set('updlatest',tag);store.set('updchk',Date.now());paintUpd()}}catch(e){}}
-{let asked=false;setInterval(()=>{paintUpd();if(!asked&&S.info&&S.info.version&&!S.info.store){asked=true;checkUpd()}},1500)}
+{let last=0;setInterval(()=>{paintUpd();if(Date.now()-last>36e5&&S.info&&S.info.version&&!S.info.store){last=Date.now();checkUpd()}},1500)}

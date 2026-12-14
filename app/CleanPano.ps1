@@ -69,8 +69,20 @@ function Get-Targets {
     )
 }
 function Get-BrowserProcs($name) { @(Get-CimInstance Win32_Process -Filter "Name='$name.exe'" | Where-Object { $_.CommandLine -notlike '*CleanPano*' }) }
+# Exclusões do usuário (categorias que nunca são limpas). Se o arquivo de configuração existir mas não puder ser lido,
+# devolve $null e a limpeza NÃO roda (melhor não limpar do que limpar o que o usuário pediu para proteger).
+function Get-Excl {
+    $f = Join-Path $sync.DataDir 'settings.json'
+    if (-not (Test-Path -LiteralPath $f)) { return @() }
+    try { $j = Get-Content -LiteralPath $f -Raw -Encoding UTF8 -ErrorAction Stop | ConvertFrom-Json -ErrorAction Stop; return @(@($j.excl) | Where-Object { $_ } | ForEach-Object { [string]$_ }) } catch { return $null }
+}
+function Set-Prog($pct, [string]$stage) { $sync.Prog = @{ pct = [int]$pct; stage = $stage } }
 function Invoke-Clean($names, $close) {
-    $freed = 0; $skipped = @()
+    $freed = 0; $skipped = @(); $excluded = @(); $locked = 0
+    $ex = Get-Excl
+    if ($null -eq $ex) { Log 'Exclusões ilegíveis: limpeza cancelada por segurança'; return @{ freed = 0.0; skipped = @(); excluded = @(); locked = 0; blocked = $true } }
+    foreach ($n in @($names | Where-Object { $ex -contains $_ })) { Log "Pulado: $n (excluído por você)"; $excluded += $n }
+    $names = @($names | Where-Object { $ex -notcontains $_ })
     foreach ($t in (Get-Targets | Where-Object { $names -contains $_.Name })) {
         if ($t.Proc -and (Get-BrowserProcs $t.Proc).Count) {
             if ($close) { Get-BrowserProcs $t.Proc | ForEach-Object { Stop-Process -Id $_.ProcessId -Force }; Start-Sleep 2 }
@@ -81,7 +93,7 @@ function Invoke-Clean($names, $close) {
         foreach ($f in (Get-TargetFiles $t)) {
             $len = $f.Length
             Remove-Item -LiteralPath $f.FullName -Force -ErrorAction SilentlyContinue
-            if (-not (Test-Path -LiteralPath $f.FullName)) { $ok++; $bytes += $len }
+            if (-not (Test-Path -LiteralPath $f.FullName)) { $ok++; $bytes += $len } else { $locked++ }
         }
         foreach ($s in $t.Services) { Start-Service $s }
         $freed += $bytes
@@ -93,7 +105,7 @@ function Invoke-Clean($names, $close) {
         $freed += $rb
         Log ("{0,-28} {1,7}            {2}" -f 'Lixeira', '', (Fmt $rb))
     }
-    @{ freed = [double]$freed; skipped = $skipped }
+    @{ freed = [double]$freed; skipped = $skipped; excluded = $excluded; locked = $locked; blocked = $false }
 }
 function Get-TargetFiles($t) { foreach ($p in $t.Paths) { Get-ChildItem -Path $p -Recurse -Force -File -Filter $t.Filter -ErrorAction SilentlyContinue } }
 function Get-RecycleSize {
@@ -530,6 +542,7 @@ $sync.Result = $res
 $J_Clean = @'
 $r = Invoke-Clean $Selected $true
 Log ("TOTAL LIBERADO: {0}  (arquivos em uso foram ignorados)" -f (Fmt $r.freed))
+if ($r.locked -gt 0) { Log "$($r.locked) arquivo(s) em uso ficaram (o total real pode ser um pouco maior)" }
 $sync.Result = $r.freed
 '@
 
@@ -764,9 +777,15 @@ foreach ($p in $plan) {
         elseif ($groups.ContainsKey($id)) {
             $r = Invoke-Clean $groups[$id] $true
             $total += $r.freed
-            $d = Fmt $r.freed
-            if ($r.skipped.Count) { $d += " · pulado: $($r.skipped -join ', ') (aberto)" }
-            Step $id 'ok' $d
+            if ($r.blocked) { Step $id 'skip' 'exclusões ilegíveis: não limpou por segurança' }
+            elseif (@($r.excluded).Count -ge $groups[$id].Count) { Step $id 'skip' 'excluído por você' }
+            else {
+                $d = Fmt $r.freed
+                if ($r.locked -gt 0) { $d += " · $($r.locked) em uso" }
+                if (@($r.excluded).Count) { $d += " · excluído: $(@($r.excluded).Count)" }
+                if ($r.skipped.Count) { $d += " · pulado: $($r.skipped -join ', ') (aberto)" }
+                Step $id 'ok' $d
+            }
         }
         elseif ($id -eq 'net') {
             $nd = 0
@@ -1206,11 +1225,592 @@ function Select-Iso {
     @{ ok = $true; name = $f.Name; size = [double]$f.Length; kind = $kind; eds = @($eds) }
 }
 
+
+# ===== Ferramentas novas (1.22): simular, projetos de dev, instaladores, analisador de disco, desinstalar com sobras =====
+# Regras de segurança (valem para todas):
+# - na dúvida se um item é seguro, ele é pulado (nunca apagado)
+# - arquivos do usuário vão para a Lixeira; só caches e pastas recriáveis são apagados direto
+# - a lista do que pode ser apagado fica no motor; a tela só manda os números dos itens marcados
+# - cada item é conferido de novo na hora de apagar (se mudou desde a busca, é pulado)
+# - atalhos/junções nunca são seguidos (não apaga nada fora da pasta escolhida)
+$ToolsCore = @'
+function Use-CpFs {
+    if ('CpFs' -as [type]) { return }
+    Add-Type -TypeDefinition @"
+using System;
+using System.IO;
+using System.Collections.Generic;
+public static class CpFs {
+    static bool Link(FileSystemInfo f) { return (f.Attributes & FileAttributes.ReparsePoint) != 0; }
+    static readonly bool Long = TestLong();
+    static bool TestLong() { try { return new DirectoryInfo(@"\\?\" + Environment.GetFolderPath(Environment.SpecialFolder.Windows)).Exists; } catch { return false; } }
+    static string P(string p) { return (Long && !p.StartsWith(@"\\")) ? @"\\?\" + p : p; }
+    public static long Size(string path, DateTime deadline, out bool partial, out long files) {
+        partial = false; files = 0; long sum = 0;
+        var st = new Stack<DirectoryInfo>();
+        try { st.Push(new DirectoryInfo(P(path))); } catch { partial = true; return 0; }
+        while (st.Count > 0) {
+            if (DateTime.UtcNow > deadline) { partial = true; break; }
+            var d = st.Pop();
+            try {
+                foreach (var f in d.EnumerateFileSystemInfos()) {
+                    if (Link(f)) continue;
+                    var fi = f as FileInfo;
+                    if (fi != null) { try { sum += fi.Length; files++; } catch { partial = true; } }
+                    else st.Push((DirectoryInfo)f);
+                }
+            } catch { partial = true; }
+        }
+        return sum;
+    }
+    public static long Delete(string path, out long failed) {
+        failed = 0; long freed = 0;
+        var st = new Stack<KeyValuePair<string, bool>>();
+        st.Push(new KeyValuePair<string, bool>(P(path), false));
+        while (st.Count > 0) {
+            var kv = st.Pop();
+            var d = new DirectoryInfo(kv.Key);
+            if (kv.Value) { try { d.Attributes = FileAttributes.Directory; d.Delete(false); } catch { failed++; } continue; }
+            if (Link(d)) { try { d.Delete(false); } catch { failed++; } continue; }
+            st.Push(new KeyValuePair<string, bool>(kv.Key, true));
+            FileSystemInfo[] items;
+            try { items = d.GetFileSystemInfos(); } catch { failed++; continue; }
+            foreach (var f in items) {
+                var sub = f as DirectoryInfo;
+                if (sub != null) {
+                    if (Link(sub)) { try { sub.Delete(false); } catch { failed++; } }
+                    else st.Push(new KeyValuePair<string, bool>(sub.FullName, false));
+                } else {
+                    try { long len = Link(f) ? 0 : ((FileInfo)f).Length; if ((f.Attributes & FileAttributes.ReadOnly) != 0) f.Attributes = FileAttributes.Normal; f.Delete(); freed += len; } catch { failed++; }
+                }
+            }
+        }
+        return freed;
+    }
+    static readonly HashSet<string> Skip = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "Windows", "Program Files", "Program Files (x86)", "ProgramData", "`$Recycle.Bin", "System Volume Information", "AppData", "Recovery", "PerfLogs", "`$WinREAgent", "`$SysReset", ".git", ".hg", ".svn", "Config.Msi" };
+    public static List<string> FindArtifacts(string[] roots, string[] names, int maxDepth, DateTime deadline, out bool partial) {
+        partial = false;
+        var set = new HashSet<string>(names, StringComparer.OrdinalIgnoreCase);
+        var r = new List<string>();
+        var st = new Stack<KeyValuePair<DirectoryInfo, int>>();
+        foreach (var x in roots) { try { var di = new DirectoryInfo(x); if (di.Exists) st.Push(new KeyValuePair<DirectoryInfo, int>(di, 0)); } catch { } }
+        while (st.Count > 0) {
+            if (DateTime.UtcNow > deadline) { partial = true; break; }
+            var kv = st.Pop();
+            try {
+                foreach (var c in kv.Key.EnumerateDirectories()) {
+                    if (Link(c)) continue;
+                    if (set.Contains(c.Name)) { r.Add(c.FullName); continue; }
+                    if (Skip.Contains(c.Name) || (c.Attributes & FileAttributes.System) != 0) continue;
+                    if (kv.Value + 1 < maxDepth) st.Push(new KeyValuePair<DirectoryInfo, int>(c, kv.Value + 1));
+                }
+            } catch { partial = true; }
+        }
+        return r;
+    }
+}
+"@
+}
+function Get-DirSize([string]$p, [DateTime]$dl) {
+    $part = $false; $n = [long]0
+    $s = [CpFs]::Size($p, $dl, [ref]$part, [ref]$n)
+    @{ size = [double]$s; partial = [bool]$part; files = [long]$n }
+}
+Add-Type -AssemblyName Microsoft.VisualBasic
+# manda para a Lixeira (arquivo ou pasta); devolve $true se o item sumiu
+function Send-ToBin([string]$p) {
+    try {
+        if (Test-Path -LiteralPath $p -PathType Container) { [Microsoft.VisualBasic.FileIO.FileSystem]::DeleteDirectory($p, 'OnlyErrorDialogs', 'SendToRecycleBin') }
+        else { [Microsoft.VisualBasic.FileIO.FileSystem]::DeleteFile($p, 'OnlyErrorDialogs', 'SendToRecycleBin') }
+    } catch { Log "Não foi possível mover para a Lixeira: $p ($($_.Exception.Message))" }
+    -not (Test-Path -LiteralPath $p)
+}
+# Pastas que nunca podem ser apagadas. -Strict (analisador de disco) protege também tudo dentro de Arquivos de Programas,
+# ProgramData e AppData; sem -Strict (sobras de programa desinstalado) só as pastas raiz e as do Windows/Microsoft.
+function Test-Protected([string]$p, [switch]$Strict) {
+    try { $full = [IO.Path]::GetFullPath($p).TrimEnd('\') } catch { return $true }
+    if ($full.Length -le 3 -or $full -notmatch '^[A-Za-z]:\\') { return $true }
+    $up = $env:USERPROFILE; $la = $env:LOCALAPPDATA; $ra = $env:APPDATA
+    $sm = @((Join-Path $env:ProgramData 'Microsoft\Windows\Start Menu\Programs'), (Join-Path $ra 'Microsoft\Windows\Start Menu\Programs'))
+    $roots = @($env:windir, $env:ProgramFiles, ${env:ProgramFiles(x86)}, $env:ProgramW6432, $env:ProgramData, (Join-Path $env:SystemDrive 'Users'), $up, (Join-Path $up 'AppData'), $la, $ra, (Join-Path $up 'AppData\LocalLow'), (Join-Path $la 'Programs'), (Join-Path $la 'Temp'), $env:PUBLIC,
+        [Environment]::GetFolderPath('Desktop'), [Environment]::GetFolderPath('MyDocuments'), [Environment]::GetFolderPath('MyPictures'), [Environment]::GetFolderPath('MyMusic'), [Environment]::GetFolderPath('MyVideos'), (Join-Path $up 'Downloads'), (Join-Path $up 'OneDrive')) + $sm
+    foreach ($b in $roots) { if ($b -and $full -ieq $b.TrimEnd('\')) { return $true } }
+    $pre = @($env:windir, (Join-Path $env:ProgramData 'Microsoft'), (Join-Path $la 'Microsoft'), (Join-Path $ra 'Microsoft'), (Join-Path $la 'Packages'), (Join-Path $env:ProgramData 'CleanPano'))
+    if ($Strict) { $pre += @($env:ProgramFiles, ${env:ProgramFiles(x86)}, $env:ProgramW6432, $env:ProgramData, (Join-Path $up 'AppData')) }
+    $inMenu = $false; foreach ($m in $sm) { if ($full.StartsWith($m.TrimEnd('\') + '\', 'OrdinalIgnoreCase')) { $inMenu = $true } }
+    foreach ($b in $pre) { if ($b -and $full.StartsWith($b.TrimEnd('\') + '\', 'OrdinalIgnoreCase') -and -not ($inMenu -and -not $Strict)) { return $true } }
+    if ($full -match '^[A-Za-z]:\\(\$Recycle\.Bin|System Volume Information|Recovery|Windows|Boot|\$WinREAgent|\$SysReset|Config\.Msi)(\\|$)') { return $true }
+    if ($full -match '^[A-Za-z]:\\(pagefile|hiberfil|swapfile)\.sys$|^[A-Za-z]:\\bootmgr$') { return $true }
+    if ($full -match '^[A-Za-z]:\\Users\\[^\\]+$') { return $true }
+    $false
+}
+function Norm([string]$s) { (($s -replace '\(.*?\)', ' ') -replace '\s+v?\d+(\.\d+)+.*$', '' -replace '[^A-Za-z0-9]', '').ToLower() }
+function Get-Apps {
+    $keys = @('HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall', 'HKLM:\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall', 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall')
+    $out = New-Object System.Collections.ArrayList; $seen = @{}
+    foreach ($k in $keys) {
+        foreach ($s in @(Get-ChildItem -LiteralPath $k -ErrorAction SilentlyContinue)) {
+            $p = Get-ItemProperty -LiteralPath $s.PSPath -ErrorAction SilentlyContinue
+            if (-not $p -or -not $p.DisplayName -or -not $p.UninstallString) { continue }
+            if ($p.SystemComponent -eq 1 -or $p.ParentKeyName -or [string]$p.ReleaseType -match 'Update|Hotfix|Security') { continue }
+            if ([string]$p.DisplayName -match '^CleanPano\b') { continue }
+            $id = "$($p.DisplayName)|$($p.DisplayVersion)"; if ($seen[$id]) { continue }; $seen[$id] = 1
+            $dt = ''; if ([string]$p.InstallDate -match '^(\d{4})(\d{2})(\d{2})$') { $dt = "$($Matches[1])-$($Matches[2])-$($Matches[3])" }
+            [void]$out.Add([ordered]@{ name = [string]$p.DisplayName; ver = [string]$p.DisplayVersion; pub = [string]$p.Publisher; size = $(if ($p.EstimatedSize) { [double]$p.EstimatedSize * 1KB } else { 0.0 }); date = $dt; loc = ([string]$p.InstallLocation).Trim('" '); key = [string]$s.PSPath; un = [string]$p.UninstallString })
+        }
+    }
+    @($out | Sort-Object { $_.name })
+}
+'@
+
+$PurgeLib = @'
+$Markers = @{
+    'node_modules' = @('package.json'); '.next' = @('package.json'); '.nuxt' = @('package.json'); '.turbo' = @('package.json'); '.parcel-cache' = @('package.json'); '.svelte-kit' = @('package.json'); '.angular' = @('package.json'); 'dist' = @('package.json')
+    'target' = @('Cargo.toml', 'pom.xml'); 'build' = @('build.gradle', 'build.gradle.kts', 'CMakeLists.txt', 'package.json', 'pubspec.yaml'); '.gradle' = @('build.gradle', 'build.gradle.kts', 'settings.gradle', 'settings.gradle.kts')
+    'bin' = @('*.csproj', '*.fsproj', '*.vbproj'); 'obj' = @('*.csproj', '*.fsproj', '*.vbproj'); '.venv' = @('pyvenv.cfg'); 'venv' = @('pyvenv.cfg')
+}
+# pasta recriável de verdade? confere o arquivo do projeto ao lado (ou, no Python, o pyvenv.cfg dentro)
+function Test-Marker([string]$name, [string]$dir) {
+    $ms = $Markers[$name.ToLower()]; if (-not $ms) { return $false }
+    $where = $(if ($name -in '.venv', 'venv') { $dir } else { Split-Path $dir -Parent })
+    foreach ($m in $ms) { if (@(Get-ChildItem -LiteralPath $where -Filter $m -File -Force -ErrorAction SilentlyContinue | Select-Object -First 1).Count) { return $true } }
+    $false
+}
+function Get-Kind([string]$name, [string]$dir) {
+    $par = Split-Path $dir -Parent
+    switch -Regex ($name) {
+        '^(node_modules|\.next|\.nuxt|\.turbo|\.parcel-cache|\.svelte-kit|\.angular|dist)$' { 'Node.js'; break }
+        '^target$' { if (Test-Path -LiteralPath (Join-Path $par 'Cargo.toml')) { 'Rust' } else { 'Java' }; break }
+        '^(build|\.gradle)$' { if (Test-Path -LiteralPath (Join-Path $par 'package.json')) { 'Node.js' } elseif (Test-Path -LiteralPath (Join-Path $par 'CMakeLists.txt')) { 'C/C++' } elseif (Test-Path -LiteralPath (Join-Path $par 'pubspec.yaml')) { 'Flutter' } else { 'Gradle' }; break }
+        '^(bin|obj)$' { '.NET'; break }
+        default { 'Python' }
+    }
+}
+function Find-Repo([string]$p) {
+    $d = Split-Path $p -Parent
+    for ($i = 0; $i -lt 14 -and $d; $i++) { if (Test-Path -LiteralPath (Join-Path $d '.git')) { return $d }; $n = Split-Path $d -Parent; if (-not $n -or $n -eq $d) { break }; $d = $n }
+    $null
+}
+# protegido = dentro tem outro repositório git, ou o próprio git diz que a pasta tem arquivos versionados.
+# Sem git instalado: só é aceita se o .gitignore do repositório listar a pasta.
+function Get-Guard([string]$dir, [string]$name, $git) {
+    if (Test-Path -LiteralPath (Join-Path $dir '.git')) { return 'git_nested' }
+    $repo = Find-Repo $dir
+    if (-not $repo) { return '' }
+    if ($git) {
+        $rel = ($dir.Substring($repo.Length).TrimStart('\', '/')) -replace '\\', '/'
+        $global:LASTEXITCODE = 0
+        $o = @(& $git -c safe.directory=* -C $repo ls-files -- "$rel/" 2>$null)
+        if ($LASTEXITCODE -ne 0 -or $o.Count) { return 'git_tracked' }
+        return ''
+    }
+    $pat = '^\s*/?(\*\*/)?' + [regex]::Escape($name) + '/?\s*$'
+    $d = Split-Path $dir -Parent
+    while ($d -and $d.Length -ge $repo.Length) {
+        $gi = Join-Path $d '.gitignore'
+        if ((Test-Path -LiteralPath $gi) -and @(Get-Content -LiteralPath $gi -ErrorAction SilentlyContinue | Where-Object { $_ -match $pat }).Count) { return '' }
+        $n = Split-Path $d -Parent; if (-not $n -or $n -eq $d) { break }; $d = $n
+    }
+    'git_unknown'
+}
+'@
+
+$J_Simulate = @'
+# Simulação do "Otimizar agora": mede e descreve cada etapa SEM alterar nada.
+$plan = @()
+$plan += , @('browsers', 'Cache dos navegadores')
+if ($DoRestore) { $plan += , @('restore', 'Ponto de restauração') }
+$plan += , @('temp', 'Arquivos temporários')
+$plan += , @('logs', 'Logs e relatórios de erro')
+$plan += , @('system', 'Caches do Windows e lixeira')
+if ($DoNet -ne $false) { $plan += , @('net', 'DNS automático e cache') }
+if ($DoGpu -or $DoDrivers) { $plan += , @('hw', 'Reconhecer hardware') }
+if ($DoGpu) { $plan += , @('gpu', 'Driver da placa de vídeo') }
+if ($DoDrivers) { $plan += , @('drivers', 'Atualizar drivers') }
+if ($DoWinget) { $plan += , @('winget', 'Atualizar programas') }
+if ($DoDism) { $plan += , @('dism', 'Limpeza profunda do Windows (DISM)') }
+$sync.Steps = @($plan | ForEach-Object { [hashtable]::Synchronized(@{ id = $_[0]; name = $_[1]; state = 'wait'; detail = '' }) })
+function Step($id, $state, $detail) { foreach ($s in $sync.Steps) { if ($s.id -eq $id) { $s.state = $state; if ($null -ne $detail) { $s.detail = [string]$detail } } } }
+$groups = @{
+    temp     = @('Temp do usuário', 'Temp do Windows')
+    logs     = @('Relatórios de erro', 'Logs do Windows')
+    browsers = @('Cache do Google Chrome', 'Cache do Microsoft Edge', 'Cache do Firefox')
+    system   = @('Cache do Windows Update', 'Cache de miniaturas', 'Cache de shaders (DirectX)', 'Lixeira')
+}
+$ex = Get-Excl; $blocked = ($null -eq $ex); if ($blocked) { $ex = @() }
+$total = 0.0
+Log 'SIMULAÇÃO: nada será alterado'
+foreach ($p in $plan) {
+    $id = $p[0]
+    Step $id 'run' $null
+    try {
+        if ($groups.ContainsKey($id)) {
+            if ($blocked) { Step $id 'sim' 'exclusões ilegíveis: não limpou por segurança'; continue }
+            $sum = 0.0; $close = @(); $nex = 0
+            foreach ($t in (Get-Targets | Where-Object { $groups[$id] -contains $_.Name })) {
+                if ($ex -contains $t.Name) { $nex++; continue }
+                $sum += [double](@(Get-TargetFiles $t) | Measure-Object Length -Sum).Sum
+                if ($t.Proc -and (Get-BrowserProcs $t.Proc).Count) { $close += $t.Proc }
+            }
+            if ($groups[$id] -contains 'Lixeira') { if ($ex -contains 'Lixeira') { $nex++ } else { $sum += Get-RecycleSize } }
+            $total += $sum
+            if ($nex -ge $groups[$id].Count) { Step $id 'sim' 'excluído por você'; continue }
+            $d = "~$(Fmt $sum) seriam liberados"
+            if ($nex) { $d += " · excluído: $nex" }
+            if ($close.Count) { $d += " · vai fechar: $($close -join ', ')" }
+            Log "$($p[1]): $d"
+            Step $id 'sim' $d
+        }
+        elseif ($id -eq 'restore') {
+            $last = $null
+            try { $rp = @(Get-ComputerRestorePoint -ErrorAction Stop | Sort-Object SequenceNumber); if ($rp.Count) { $last = [Management.ManagementDateTimeConverter]::ToDateTime($rp[-1].CreationTime) } } catch {}
+            if ($last -and ((Get-Date) - $last).TotalHours -lt 24) { Step $id 'sim' 'pulado: já existe um nas últimas 24h' } else { Step $id 'sim' 'cria um ponto agora' }
+        }
+        elseif ($id -eq 'net') {
+            $dns = @(Get-NetAdapter -Physical -ErrorAction SilentlyContinue | Where-Object Status -eq 'Up' | ForEach-Object { (Get-DnsClientServerAddress -InterfaceIndex $_.ifIndex -AddressFamily IPv4 -ErrorAction SilentlyContinue).ServerAddresses } | Select-Object -Unique)
+            Step $id 'sim' "DNS volta para automático (hoje: $(if ($dns.Count) { $dns -join ', ' } else { '-' }))"
+        }
+        elseif ($id -eq 'hw') { Step $id 'sim' 'lê o hardware (nada é alterado)' }
+        elseif ($id -eq 'gpu') {
+            $gpus = @(Get-CimInstance Win32_VideoController | Where-Object { $_.Name -notmatch 'Basic|Remote|Virtual|Mirror|Parsec|Meta|Indirect' -and $_.PNPDeviceID -match '^PCI' })
+            if (-not $gpus.Count) { Step $id 'sim' 'nenhuma placa de vídeo encontrada' }
+            else { Step $id 'sim' ("verifica na internet: " + (($gpus | ForEach-Object { "$($_.Name) ($($_.DriverVersion))" }) -join ', ')) }
+        }
+        elseif ($id -eq 'drivers') { Step $id 'sim' $(if ($UseWU) { 'procura no Catálogo da Microsoft e no Windows Update' } else { 'procura no Catálogo da Microsoft' }) }
+        elseif ($id -eq 'winget') {
+            if (-not (Get-Command winget -ErrorAction SilentlyContinue)) { Step $id 'sim' 'winget não instalado' }
+            else {
+                $o = @(& winget upgrade --accept-source-agreements 2>$null | ForEach-Object { [string]$_ })
+                $i = -1; for ($k = 0; $k -lt $o.Count; $k++) { if ($o[$k] -match '^-{5,}') { $i = $k; break } }
+                $n = 0; if ($i -ge 0) { for ($k = $i + 1; $k -lt $o.Count; $k++) { if ($o[$k] -match '^\s*$' -or $o[$k] -match '^\d+ ') { break }; $n++ } }
+                Log "winget: $n programa(s) com atualização"
+                Step $id 'sim' "$n programa(s) com atualização"
+            }
+        }
+        elseif ($id -eq 'dism') {
+            $cbs = 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Component Based Servicing'
+            if ((Test-Path "$cbs\RebootPending") -or (Test-Path "$cbs\PackagesPending")) { Step $id 'sim' 'reinicie o PC para liberar' }
+            else {
+                Log 'DISM: analisando componentes antigos (1-3 min)...'
+                $o = @(& dism.exe /Online /Cleanup-Image /AnalyzeComponentStore 2>$null | ForEach-Object { [string]$_ })
+                $rec = @($o | Where-Object { $_ -match 'Recommend|Recomend' } | Select-Object -First 1)
+                $pk = 0; foreach ($l in $o) { if ($l -match '(Reclaimable|Recuper)[^:]*:\s*(\d+)') { $pk = [int]$Matches[2] } }
+                if ($rec.Count -and $rec[0] -match ':\s*(Yes|Sim|S[ií])\s*$') { Step $id 'sim' "recomendada: $pk pacote(s) antigo(s)" } else { Step $id 'sim' 'não recomendada agora' }
+            }
+        }
+    } catch { Step $id 'sim' 'não foi possível medir' }
+}
+Log ("SIMULAÇÃO CONCLUÍDA · ~{0} seriam liberados" -f (Fmt $total))
+$sync.Result = @{ total = [double]$total; steps = @($sync.Steps | ForEach-Object { @{ id = $_.id; name = $_.name; state = $_.state; detail = $_.detail } }) }
+'@
+
+$J_PurgeScan = @'
+Use-CpFs
+Set-Prog 3 'scan'
+$roots = New-Object System.Collections.ArrayList
+[void]$roots.Add($env:USERPROFILE)
+foreach ($d in [IO.DriveInfo]::GetDrives()) { try { if ([string]$d.DriveType -eq 'Fixed' -and $d.IsReady -and $d.RootDirectory.FullName -ne ($env:SystemDrive + '\')) { [void]$roots.Add($d.RootDirectory.FullName) } } catch {} }
+Log "Procurando pastas recriáveis de projetos em: $($roots -join ', ')"
+$part = $false
+$names = [string[]]@($Markers.Keys)
+$found = @([CpFs]::FindArtifacts([string[]]$roots, $names, 7, [DateTime]::UtcNow.AddSeconds(90), [ref]$part))
+$git = $(try { (Get-Command git.exe -ErrorAction Stop).Source } catch { $null })
+$items = New-Object System.Collections.ArrayList
+$dl = [DateTime]::UtcNow.AddSeconds(150)
+$old = (Get-Date).AddDays(-7)
+$i = 0
+foreach ($dir in $found) {
+    $i++; Set-Prog (5 + [int](90 * $i / [math]::Max(1, $found.Count))) 'measure'
+    $name = Split-Path $dir -Leaf
+    if (-not (Test-Marker $name $dir)) { continue }
+    $g = Get-Guard $dir $name $git
+    if ($g) { Log "Protegido ($g): $dir"; continue }
+    $sz = Get-DirSize $dir $dl
+    if ($sz.size -lt 1MB) { continue }
+    $par = Split-Path $dir -Parent
+    $mt = (Get-Item -LiteralPath $dir -Force).LastWriteTime; $pt = (Get-Item -LiteralPath $par -Force).LastWriteTime
+    $recent = ($mt -gt $old -or $pt -gt $old)
+    [void]$items.Add([ordered]@{ path = $dir; name = $name; proj = (Split-Path $par -Leaf); dir = $par; kind = (Get-Kind $name $dir); size = $sz.size; partial = $sz.partial; recent = $recent; days = [int]((Get-Date) - $(if ($mt -gt $pt) { $mt } else { $pt })).TotalDays; sel = (-not $recent -and $name -notin 'dist', 'bin') })
+}
+$sorted = @($items | Sort-Object @{ e = { $_.dir } }, @{ e = { -$_.size } })
+Log ("Projetos: {0} pasta(s) recriável(is), {1}" -f $sorted.Count, (Fmt (($sorted | Measure-Object -Property size -Sum).Sum)))
+$sync.Result = @{ items = $sorted; partial = $part; git = [bool]$git }
+'@
+
+$J_PurgeRun = @'
+Use-CpFs
+$freed = 0.0; $n = 0; $i = 0
+foreach ($it in @($Items)) {
+    $i++; Set-Prog ([int](100 * $i / [math]::Max(1, @($Items).Count))) 'delete'
+    $p = [string]$it.path
+    try {
+        $di = Get-Item -LiteralPath $p -Force -ErrorAction Stop
+        if (-not $di.PSIsContainer -or ($di.Attributes -band [IO.FileAttributes]::ReparsePoint)) { throw 'mudou desde a busca' }
+        if (-not (Test-Marker ([string]$it.name) $p)) { throw 'o projeto mudou desde a busca' }
+        $g = Get-Guard $p ([string]$it.name) $(try { (Get-Command git.exe -ErrorAction Stop).Source } catch { $null })
+        if ($g) { throw "protegido ($g)" }
+        $fail = [long]0
+        $b = [CpFs]::Delete($p, [ref]$fail)
+        $freed += $b; $n++
+        if ($fail -gt 0) { Log "Removido em parte ($fail item(ns) em uso): $p" } else { Log "Removido: $p ($(Fmt $b))" }
+    } catch { Log "Pulado: $p ($($_.Exception.Message))" }
+}
+Log ("TOTAL LIBERADO: {0}" -f (Fmt $freed))
+$sync.Result = @{ freed = [double]$freed; n = $n }
+'@
+
+$J_InstScan = @'
+Set-Prog 5 'scan'
+$dl = $null; try { $dl = (New-Object -ComObject Shell.Application).Namespace('shell:Downloads').Self.Path } catch {}
+if (-not $dl) { $dl = Join-Path $env:USERPROFILE 'Downloads' }
+$spots = @(@($dl, 2), @([Environment]::GetFolderPath('Desktop'), 1), @([Environment]::GetFolderPath('MyDocuments'), 1), @((Join-Path $env:PUBLIC 'Desktop'), 1), @((Join-Path $env:PUBLIC 'Downloads'), 1))
+$inst = '^\.(exe|msi|msix|msixbundle|appx|appxbundle)$'; $img = '^\.(iso|img|dmg|pkg)$'; $arc = '^\.(zip|7z|rar)$'
+$arcName = '(?i)(setup|install|instala|installer|portable|win(64|32|dows)?[-_ ]?x?(64|86)|x64|x86|amd64|arm64|[-_ ]v?\d+\.\d+)'
+$items = New-Object System.Collections.ArrayList; $seen = @{}
+foreach ($s in $spots) {
+    $root = [string]$s[0]; if (-not $root -or -not (Test-Path -LiteralPath $root)) { continue }
+    foreach ($f in @(Get-ChildItem -LiteralPath $root -File -Recurse -Depth ([int]$s[1] - 1) -Force -ErrorAction SilentlyContinue)) {
+        if ($seen[$f.FullName]) { continue }
+        if ($f.Attributes -band [IO.FileAttributes]::ReparsePoint) { continue }
+        $x = $f.Extension.ToLower()
+        $k = $(if ($x -match $inst) { 'inst' } elseif ($x -match $img) { 'img' } elseif ($x -match $arc -and $f.BaseName -match $arcName) { 'zip' } else { '' })
+        if (-not $k -or $f.Length -lt 1MB) { continue }
+        $seen[$f.FullName] = 1
+        $days = [int]((Get-Date) - $f.LastWriteTime).TotalDays
+        [void]$items.Add([ordered]@{ path = $f.FullName; name = $f.Name; where = (Split-Path $f.DirectoryName -Leaf); kind = $k; size = [double]$f.Length; days = $days; stamp = [string]$f.LastWriteTimeUtc.Ticks; sel = ($days -gt 30) })
+    }
+}
+$sorted = @($items | Sort-Object @{ e = { -$_.size } })
+Log ("Instaladores: {0} arquivo(s), {1}" -f $sorted.Count, (Fmt (($sorted | Measure-Object -Property size -Sum).Sum)))
+$sync.Result = @{ items = $sorted }
+'@
+
+$J_InstDel = @'
+$freed = 0.0; $n = 0
+foreach ($it in @($Items)) {
+    $p = [string]$it.path
+    $f = Get-Item -LiteralPath $p -Force -ErrorAction SilentlyContinue
+    if (-not $f -or $f.PSIsContainer -or [double]$f.Length -ne [double]$it.size -or [string]$f.LastWriteTimeUtc.Ticks -ne [string]$it.stamp) { Log "Pulado: $p (mudou desde a busca)"; continue }
+    if (Send-ToBin $p) { $freed += [double]$it.size; $n++; Log "Para a Lixeira: $p" }
+}
+Log ("TOTAL: {0} movido(s) para a Lixeira ({1})" -f $n, (Fmt $freed))
+$sync.Result = @{ freed = [double]$freed; n = $n }
+'@
+
+$J_DiskScan = @'
+Use-CpFs
+Set-Prog 2 'scan'
+$dl = [DateTime]::UtcNow.AddSeconds(150)
+$root = [string]$Target
+$out = New-Object System.Collections.ArrayList
+$part = $false
+$kids = @()
+try { $kids = @(([IO.DirectoryInfo]$root).GetFileSystemInfos()) } catch { $part = $true }
+$i = 0
+foreach ($k in $kids) {
+    $i++; Set-Prog (3 + [int](95 * $i / [math]::Max(1, $kids.Count))) 'measure'
+    if ($k.Attributes -band [IO.FileAttributes]::ReparsePoint) { continue }
+    if ($k -is [IO.DirectoryInfo]) { $s = Get-DirSize $k.FullName $dl; if ($s.partial) { $part = $true }; [void]$out.Add(@{ n = $k.Name; d = $true; s = $s.size; p = $s.partial; f = $s.files; prot = (Test-Protected $k.FullName -Strict) }) }
+    else { [void]$out.Add(@{ n = $k.Name; d = $false; s = [double]$k.Length; p = $false; f = 1; prot = (Test-Protected $k.FullName -Strict) }) }
+}
+$all = @($out | Sort-Object @{ e = { -$_.s } })
+$top = @($all | Select-Object -First 250)
+$rest = @($all | Select-Object -Skip 250)
+$dr = $null; try { $dr = New-Object IO.DriveInfo ($root.Substring(0, 1)) } catch {}
+$sync.Result = @{ path = $root; up = [bool](Split-Path $root -Parent); items = $top; restN = $rest.Count; restS = [double](($rest | Measure-Object -Property s -Sum).Sum); total = [double](($all | Measure-Object -Property s -Sum).Sum); status = $(if ($part) { 'partial' } else { 'complete' }); free = $(if ($dr) { [double]$dr.TotalFreeSpace } else { 0.0 }); size = $(if ($dr) { [double]$dr.TotalSize } else { 0.0 }) }
+'@
+
+$J_DiskDel = @'
+$freed = 0.0; $n = 0
+foreach ($it in @($Items)) {
+    $p = [string]$it.path
+    if (Test-Protected $p -Strict) { Log "Protegido, não removido: $p"; continue }
+    if (-not (Test-Path -LiteralPath $p)) { continue }
+    if (Send-ToBin $p) { $freed += [double]$it.size; $n++; Log "Para a Lixeira: $p" }
+}
+Log ("TOTAL: {0} movido(s) para a Lixeira ({1})" -f $n, (Fmt $freed))
+$sync.Result = @{ freed = [double]$freed; n = $n }
+'@
+
+$J_Uninstall = @'
+Use-CpFs
+$name = [string]$App.name
+$cmd = ([string]$App.un).Trim()
+$exe = $null; $arg = ''
+if ($cmd -match '(?i)msiexec(\.exe)?["]?\s.*?(\{[0-9A-F\-]{36}\})') { $exe = 'msiexec.exe'; $arg = "/x $($Matches[2])" }
+elseif ($cmd -match '^"([^"]+)"\s*(.*)$') { $exe = $Matches[1]; $arg = $Matches[2] }
+elseif ($cmd -match '^(.+?\.exe)\s*(.*)$') { $exe = $Matches[1]; $arg = $Matches[2] }
+else { $exe = $cmd }
+Set-Prog 10 'uninst'
+Log "Abrindo o desinstalador de $name..."
+try {
+    if ($arg) { $pr = Start-Process -FilePath $exe -ArgumentList $arg -PassThru -ErrorAction Stop } else { $pr = Start-Process -FilePath $exe -PassThru -ErrorAction Stop }
+    $pr.WaitForExit()
+} catch { Log "Não foi possível abrir o desinstalador: $($_.Exception.Message)"; $sync.Result = @{ ok = $false; name = $name; why = 'open'; items = @() }; return }
+# muitos desinstaladores abrem outra janela e fecham a primeira: espera o registro do programa sumir (até 10 min),
+# desistindo antes se nenhuma janela de desinstalação continuar aberta
+Set-Prog 40 'wait'
+$t0 = Get-Date; $idle = 0
+while ((Test-Path -LiteralPath $App.key) -and ((Get-Date) - $t0).TotalMinutes -lt 10 -and $idle -lt 20) {
+    Start-Sleep -Seconds 2
+    $alive = @(Get-Process -ErrorAction SilentlyContinue | Where-Object { $_.Name -match '^(un|unins|uninst|uninstall|au_|_iu|setup)' -or ($_.Path -and $_.Path -like "$env:TEMP*") }).Count
+    if ($alive) { $idle = 0 } else { $idle += 2 }
+}
+if (Test-Path -LiteralPath $App.key) { Log "$name continua instalado (desinstalação cancelada ou não terminou)."; $sync.Result = @{ ok = $false; name = $name; why = 'cancel'; items = @() }; return }
+Log "$name desinstalado. Procurando sobras..."
+Set-Prog 75 'left'
+$nm = Norm $name; $pub = Norm ([string]$App.pub)
+$others = @(Get-Apps)
+$oPubs = @($others | ForEach-Object { Norm $_.pub })
+$oLocs = @($others | ForEach-Object { $_.loc } | Where-Object { $_ })
+$c = New-Object System.Collections.ArrayList
+$dl = [DateTime]::UtcNow.AddSeconds(60)
+function Add-Cand([string]$path, [string]$kind, [bool]$sel) {
+    if (-not $path -or -not (Test-Path -LiteralPath $path)) { return }
+    $path = $path.TrimEnd('\')
+    if (Test-Protected $path) { return }
+    foreach ($o in $oLocs) { $o = $o.TrimEnd('\'); if ($o -ieq $path -or $o.StartsWith($path + '\', 'OrdinalIgnoreCase') -or $path.StartsWith($o + '\', 'OrdinalIgnoreCase')) { Log "Mantido (usado por outro programa): $path"; return } }
+    foreach ($x in $c) { if ($x.path -ieq $path) { return } }
+    $isDir = Test-Path -LiteralPath $path -PathType Container
+    $s = $(if ($isDir) { (Get-DirSize $path $dl).size } else { [double](Get-Item -LiteralPath $path -Force).Length })
+    [void]$c.Add([ordered]@{ path = $path; kind = $kind; size = [double]$s; sel = $sel })
+}
+if ($App.loc) { Add-Cand ([string]$App.loc) 'loc' $true }
+if ($nm.Length -ge 3) {
+    foreach ($b in @($env:ProgramFiles, ${env:ProgramFiles(x86)}, $env:ProgramData, $env:APPDATA, $env:LOCALAPPDATA, (Join-Path $env:LOCALAPPDATA 'Programs')) | Select-Object -Unique) {
+        foreach ($d in @(Get-ChildItem -LiteralPath $b -Directory -Force -ErrorAction SilentlyContinue)) {
+            $n = Norm $d.Name
+            if ($n -eq $nm) { Add-Cand $d.FullName 'name' $true }
+            elseif ($pub.Length -ge 3 -and $n -eq $pub) {
+                foreach ($sd in @(Get-ChildItem -LiteralPath $d.FullName -Directory -Force -ErrorAction SilentlyContinue)) { if ((Norm $sd.Name) -eq $nm) { Add-Cand $sd.FullName 'name' $true } }
+                # pasta da empresa: só aparece (desmarcada) se nenhum outro programa instalado for da mesma empresa
+                if ($oPubs -notcontains $pub) { Add-Cand $d.FullName 'pub' $false }
+            }
+        }
+    }
+    foreach ($sm in @((Join-Path $env:ProgramData 'Microsoft\Windows\Start Menu\Programs'), (Join-Path $env:APPDATA 'Microsoft\Windows\Start Menu\Programs'))) {
+        foreach ($e in @(Get-ChildItem -LiteralPath $sm -Force -ErrorAction SilentlyContinue)) { if ((Norm $e.BaseName) -eq $nm -or ($pub.Length -ge 3 -and (Norm $e.BaseName) -eq $pub -and $oPubs -notcontains $pub)) { Add-Cand $e.FullName 'menu' $true } }
+    }
+}
+# atalhos quebrados na Área de Trabalho que apontavam para a pasta do programa
+if ($App.loc) {
+    $ws = New-Object -ComObject WScript.Shell
+    foreach ($dk in @([Environment]::GetFolderPath('Desktop'), (Join-Path $env:PUBLIC 'Desktop'))) {
+        foreach ($l in @(Get-ChildItem -LiteralPath $dk -Filter '*.lnk' -Force -ErrorAction SilentlyContinue)) {
+            try { $tg = $ws.CreateShortcut($l.FullName).TargetPath; if ($tg -and $tg.StartsWith(([string]$App.loc).TrimEnd('\') + '\', 'OrdinalIgnoreCase') -and -not (Test-Path -LiteralPath $tg)) { Add-Cand $l.FullName 'link' $true } } catch {}
+        }
+    }
+    foreach ($tk in @(Get-ScheduledTask -ErrorAction SilentlyContinue)) {
+        foreach ($a in @($tk.Actions)) {
+            $e = ([string]$a.Execute).Trim('"')
+            if ($e -and $e.StartsWith(([string]$App.loc).TrimEnd('\') + '\', 'OrdinalIgnoreCase') -and -not (Test-Path -LiteralPath $e)) { [void]$c.Add([ordered]@{ path = "$($tk.TaskPath)$($tk.TaskName)"; kind = 'task'; size = 0.0; sel = $true }); break }
+        }
+    }
+}
+Log ("Sobras de {0}: {1} item(ns), {2}" -f $name, $c.Count, (Fmt (($c | Measure-Object -Property size -Sum).Sum)))
+$sync.Result = @{ ok = $true; name = $name; items = @($c) }
+'@
+
+$J_LeftDel = @'
+$freed = 0.0; $n = 0
+foreach ($it in @($Items)) {
+    $p = [string]$it.path
+    if ($it.kind -eq 'task') {
+        $tn = Split-Path $p -Leaf; $tp = $p.Substring(0, $p.Length - $tn.Length)
+        try { Unregister-ScheduledTask -TaskName $tn -TaskPath $tp -Confirm:$false -ErrorAction Stop; $n++; Log "Tarefa agendada removida: $p" } catch { Log "Não foi possível remover a tarefa: $p" }
+        continue
+    }
+    if (Test-Protected $p) { Log "Protegido, não removido: $p"; continue }
+    if (-not (Test-Path -LiteralPath $p)) { continue }
+    if (Send-ToBin $p) { $freed += [double]$it.size; $n++; Log "Para a Lixeira: $p" }
+}
+Log ("TOTAL: {0} sobra(s) removida(s) ({1})" -f $n, (Fmt $freed))
+$sync.Result = @{ freed = [double]$freed; n = $n }
+'@
+
+$J_PurgeScan = $ToolsCore + "`n" + $PurgeLib + "`n" + $J_PurgeScan
+$J_PurgeRun = $ToolsCore + "`n" + $PurgeLib + "`n" + $J_PurgeRun
+foreach ($v in 'J_InstScan', 'J_InstDel', 'J_DiskScan', 'J_DiskDel', 'J_Uninstall', 'J_LeftDel') { Set-Variable -Name $v -Value ($ToolsCore + "`n" + (Get-Variable -Name $v -ValueOnly)) }
+. ([ScriptBlock]::Create($ToolsCore))
+
+# ---- histórico de limpezas (history.json na pasta de dados): total desde a instalação + últimas 400 execuções
+$HistFile = Join-Path $DataDir 'history.json'
+function Get-Hist {
+    if (Test-Path -LiteralPath $HistFile) {
+        try { $h = Get-Content -LiteralPath $HistFile -Raw -Encoding UTF8 -ErrorAction Stop | ConvertFrom-Json -ErrorAction Stop; if ($null -ne $h.total) { return $h } } catch {}
+        try { Move-Item -LiteralPath $HistFile -Destination (Join-Path $DataDir 'history.bad.json') -Force } catch {}
+    }
+    [pscustomobject]@{ total = 0.0; runs = 0; since = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds(); items = @() }
+}
+function Add-Hist([string]$k, $freed, $n) {
+    try {
+        $h = Get-Hist
+        $it = [pscustomobject]@{ t = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds(); k = $k; f = [double]$freed; n = [int]$n }
+        $items = @(@(@($h.items) | Where-Object { $_ }) + $it | Select-Object -Last 400)
+        $o = [pscustomobject]@{ total = [double]$h.total + [double]$freed; runs = [int]$h.runs + 1; since = $h.since; items = $items }
+        ConvertTo-Json -InputObject $o -Depth 4 -Compress | Set-Content -LiteralPath $HistFile -Encoding UTF8
+    } catch { Log "Histórico: não foi possível salvar ($($_.Exception.Message))" }
+}
+# saúde dos discos (SMART pelo Windows) para a nota de saúde; lida no máximo a cada 10 min
+$script:DrvAt = $null; $script:Drv = @()
+function Get-DriveHealth {
+    if ($script:DrvAt -and ((Get-Date) - $script:DrvAt).TotalMinutes -lt 10) { return $script:Drv }
+    $script:DrvAt = Get-Date
+    $script:Drv = @(Get-PhysicalDisk -ErrorAction SilentlyContinue | Where-Object { [string]$_.BusType -notin 'USB', 'SD', 'MMC', 'File Backed Virtual' } | ForEach-Object {
+        $rc = $_ | Get-StorageReliabilityCounter -ErrorAction SilentlyContinue
+        @{ name = [string]$_.FriendlyName; health = [string]$_.HealthStatus; wear = $(if ($null -ne $rc.Wear) { [int]$rc.Wear } else { $null }); temp = $(if ($rc.Temperature) { [int]$rc.Temperature } else { $null }); nvme = ([string]$_.BusType -eq 'NVMe') }
+    })
+    $script:Drv
+}
+$script:PurgeRes = $null; $script:InstRes = $null; $script:DiskRes = $null; $script:DiskCache = @{}; $script:Apps = @(); $script:LeftRes = $null
+
+function Save-ToolResult([string]$task, $r) {
+    try {
+        switch ($task) {
+            'optimize' { if ($r) { Add-Hist 'optimize' $r.freed 0 } }
+            'clean' { if ([double]$r -gt 0) { Add-Hist 'clean' ([double]$r) 0 } }
+            { $_ -in 'purgerun', 'instdel', 'diskdel', 'leftdel' } { if ($r -and $r.n -gt 0) { Add-Hist $task $r.freed $r.n }; $script:DiskCache = @{} }
+            'purgescan' { $script:PurgeRes = $r }
+            'instscan' { $script:InstRes = $r }
+            'diskscan' { if ($r) { $script:DiskRes = $r; $script:DiskCache[[string]$r.path] = @{ t = Get-Date; r = $r } } }
+            'uninstall' { $script:LeftRes = $r }
+        }
+    } catch { Log "Erro ao salvar resultado: $($_.Exception.Message)" }
+}
+# A tela manda só números de itens; aqui eles viram os itens guardados da última busca (caminhos nunca vêm da tela).
+function Pick-Items($res, $ids) { $L = @(if ($res) { @($res.items) }); @(@($ids) | Where-Object { $_ -lt $L.Count } | ForEach-Object { $L[$_] }) }
+function Resolve-ToolVars([string]$task, [hashtable]$v) {
+    switch ($task) {
+        'purgerun' { $v.Items = Pick-Items $script:PurgeRes $v.Ids; if (-not @($v.Items).Count) { return $null } }
+        'instdel' { $v.Items = Pick-Items $script:InstRes $v.Ids; if (-not @($v.Items).Count) { return $null } }
+        'leftdel' { $v.Items = Pick-Items $script:LeftRes $v.Ids; if (-not @($v.Items).Count) { return $null } }
+        'diskdel' {
+            if (-not $script:DiskRes) { return $null }
+            $base = [string]$script:DiskRes.path
+            $v.Items = @(Pick-Items $script:DiskRes $v.Ids | Where-Object { -not $_.prot } | ForEach-Object { @{ path = (Join-Path $base $_.n); size = $_.s } })
+            if (-not @($v.Items).Count) { return $null }
+        }
+        'diskscan' {
+            $nav = [string]$v.Nav; $path = $null
+            if ($nav -match '^drive:([A-Za-z])$') { $d = $Matches[1].ToUpper() + ':\'; if (Test-Path -LiteralPath $d) { $path = $d } }
+            elseif ($nav -match '^child:(\d+)$' -and $script:DiskRes) { $e = @($script:DiskRes.items)[[int]$Matches[1]]; if ($e -and $e.d) { $path = Join-Path ([string]$script:DiskRes.path) $e.n } }
+            elseif ($nav -eq 'up' -and $script:DiskRes) { $path = Split-Path ([string]$script:DiskRes.path) -Parent }
+            elseif ($nav -eq 'refresh' -and $script:DiskRes) { $path = [string]$script:DiskRes.path; $script:DiskCache.Remove($path) }
+            if (-not $path) { return $null }
+            $c = $script:DiskCache[$path]
+            if ($c -and ((Get-Date) - $c.t).TotalMinutes -lt 10) { $script:DiskRes = $c.r; return @{ Cached = $c.r } }
+            return @{ Target = $path }
+        }
+        'uninstall' { $i = 0; if (-not [int]::TryParse([string]$v.Idx, [ref]$i) -or $i -lt 0 -or $i -ge @($script:Apps).Count) { return $null }; return @{ App = @($script:Apps)[$i] } }
+    }
+    $v
+}
+
 $J_UsbFormat = $UsbCore + "`n" + $J_UsbFormat
 $J_UsbIso = $UsbCore + "`n" + $J_UsbIso
 
-$Tasks = @{ analyze = $J_Analyze; clean = $J_Clean; dism = $J_Dism; sfc = $J_Sfc; startup = $J_Startup; startupoff = $J_StartupOff; startupundo = $J_StartupUndo; startupset = $J_StartupSet; repair = $J_Repair; topproc = $J_TopProc; ping = $J_Ping; speed = $J_Speed; flushdns = $J_FlushDns; setdns = $J_SetDns; resetnet = $J_ResetNet; drivers = $J_Drivers; baddev = $J_BadDev; wusearch = $J_WUSearch; wuinstall = $J_WUInstall; winget = $J_Winget; restore = $J_Restore; optimize = $J_Optimize; hardware = $J_Hardware; webdrivers = $J_WebDrivers; usbformat = $J_UsbFormat; usbiso = $J_UsbIso }
-$Titles = @{ analyze = 'Análise'; clean = 'Limpeza'; dism = 'Limpeza profunda (DISM)'; sfc = 'Verificação SFC'; startup = 'Programas de inicialização'; startupoff = 'Desativando inicialização'; startupset = 'Reativando programa'; startupundo = 'Reativando inicialização'; repair = 'Reparando o Windows'; topproc = 'Top 10 processos'; ping = 'Teste de ping'; speed = 'Teste de velocidade'; flushdns = 'Limpar cache DNS'; setdns = 'Trocar DNS'; resetnet = 'Reset de rede'; drivers = 'Listar drivers'; baddev = 'Dispositivos com problema'; wusearch = 'Buscar no Windows Update'; wuinstall = 'Instalar atualizações'; winget = 'winget'; restore = 'Ponto de restauração'; optimize = 'Otimizando'; hardware = 'Lendo hardware'; webdrivers = 'Drivers pela web'; usbformat = 'Formatar pendrive'; usbiso = 'Gravar ISO no pendrive' }
+$Tasks = @{ analyze = $J_Analyze; clean = $J_Clean; dism = $J_Dism; sfc = $J_Sfc; startup = $J_Startup; startupoff = $J_StartupOff; startupundo = $J_StartupUndo; startupset = $J_StartupSet; repair = $J_Repair; topproc = $J_TopProc; ping = $J_Ping; speed = $J_Speed; flushdns = $J_FlushDns; setdns = $J_SetDns; resetnet = $J_ResetNet; drivers = $J_Drivers; baddev = $J_BadDev; wusearch = $J_WUSearch; wuinstall = $J_WUInstall; winget = $J_Winget; restore = $J_Restore; optimize = $J_Optimize; hardware = $J_Hardware; webdrivers = $J_WebDrivers; usbformat = $J_UsbFormat; usbiso = $J_UsbIso; simulate = $J_Simulate; purgescan = $J_PurgeScan; purgerun = $J_PurgeRun; instscan = $J_InstScan; instdel = $J_InstDel; diskscan = $J_DiskScan; diskdel = $J_DiskDel; uninstall = $J_Uninstall; leftdel = $J_LeftDel }
+$Titles = @{ analyze = 'Análise'; clean = 'Limpeza'; dism = 'Limpeza profunda (DISM)'; sfc = 'Verificação SFC'; startup = 'Programas de inicialização'; startupoff = 'Desativando inicialização'; startupset = 'Reativando programa'; startupundo = 'Reativando inicialização'; repair = 'Reparando o Windows'; topproc = 'Top 10 processos'; ping = 'Teste de ping'; speed = 'Teste de velocidade'; flushdns = 'Limpar cache DNS'; setdns = 'Trocar DNS'; resetnet = 'Reset de rede'; drivers = 'Listar drivers'; baddev = 'Dispositivos com problema'; wusearch = 'Buscar no Windows Update'; wuinstall = 'Instalar atualizações'; winget = 'winget'; restore = 'Ponto de restauração'; optimize = 'Otimizando'; hardware = 'Lendo hardware'; webdrivers = 'Drivers pela web'; usbformat = 'Formatar pendrive'; usbiso = 'Gravar ISO no pendrive'; simulate = 'Simulação'; purgescan = 'Procurando projetos'; purgerun = 'Limpando projetos'; instscan = 'Procurando instaladores'; instdel = 'Removendo instaladores'; diskscan = 'Analisando o disco'; diskdel = 'Movendo para a Lixeira'; uninstall = 'Desinstalando programa'; leftdel = 'Removendo sobras' }
 $script:Job = $null
 $script:Done = New-Object System.Collections.ArrayList
 $script:LastSeen = Get-Date
@@ -1219,8 +1819,8 @@ $script:QuitAt = $null
 $SetFile = Join-Path $DataDir 'settings.json'
 $script:BootMode = $false
 function Get-Settings {
-    $c = @{ opts = $null; lang = 'pt' }
-    if (Test-Path $SetFile) { try { $j = Get-Content $SetFile -Raw -Encoding UTF8 | ConvertFrom-Json; if ($j.opts) { $c.opts = $j.opts }; if ($j.lang) { $c.lang = [string]$j.lang } } catch {} }
+    $c = @{ opts = $null; lang = 'pt'; excl = @() }
+    if (Test-Path $SetFile) { try { $j = Get-Content $SetFile -Raw -Encoding UTF8 | ConvertFrom-Json; if ($j.opts) { $c.opts = $j.opts }; if ($j.lang) { $c.lang = [string]$j.lang }; if ($j.excl) { $c.excl = @(@($j.excl) | ForEach-Object { [string]$_ }) } } catch {} }
     $c
 }
 function Save-Settings($c) { ConvertTo-Json -InputObject $c -Depth 5 | Set-Content -Path $SetFile -Encoding UTF8 }
@@ -1410,6 +2010,8 @@ function Get-Info {
         laptop   = [bool](Get-CimInstance Win32_Battery -ErrorAction SilentlyContinue)
         store    = [bool]$IsStore
         wuState  = $(try { [string](Get-Service wuauserv -ErrorAction Stop).StartType } catch { 'Unknown' })
+        excl     = @((Get-Settings).excl)
+        drives   = @(Get-DriveHealth)
     }
 }
 
@@ -1425,6 +2027,13 @@ $TaskVars = @{
     startupset = @{ Id = 'id' }
     usbformat  = @{ Disk = 'id'; Uid = 'id'; Fs = @('exFAT', 'NTFS', 'FAT32'); Label = 'id' }
     usbiso     = @{ Disk = 'id'; Uid = 'id'; Mode = @('installer', 'wtg'); Index = 'id' }
+    simulate   = @{ DoRestore = 'bool'; DoDism = 'bool'; DoDrivers = 'bool'; DoGpu = 'bool'; DoWinget = 'bool'; DoNet = 'bool'; UseWU = 'bool' }
+    purgerun   = @{ Ids = 'ints' }
+    instdel    = @{ Ids = 'ints' }
+    diskdel    = @{ Ids = 'ints' }
+    leftdel    = @{ Ids = 'ints' }
+    diskscan   = @{ Nav = 'id' }
+    uninstall  = @{ Idx = 'id' }
 }
 function Get-TaskVars([string]$task, $raw) {
     $out = @{}
@@ -1437,6 +2046,7 @@ function Get-TaskVars([string]$task, $raw) {
         if ($k -is [array]) { if ($k -contains [string]$v) { $out[$p.Name] = [string]$v } }
         elseif ($k -eq 'bool') { $out[$p.Name] = [bool]$v }
         elseif ($k -eq 'id') { $s = [string]$v; if ($s.Length -le 400) { $out[$p.Name] = $s } }
+        elseif ($k -eq 'ints') { $out[$p.Name] = @(@($v) | ForEach-Object { $x = 0; if ([int]::TryParse([string]$_, [ref]$x) -and $x -ge 0) { $x } } | Select-Object -Unique -First 5000) }
         elseif ($k -eq 'names') { $out[$p.Name] = @(@($v) | ForEach-Object { [string]$_ } | Where-Object { $_.Length -le 100 } | Select-Object -First 50) }
     }
     $out
@@ -1468,6 +2078,7 @@ function Check-Work {
         $j.PS.Dispose(); $j.RS.Close()
         Log "OK  $($j.Title) concluído"
         [void]$script:Done.Add(@{ task = $j.Task; result = $sync.Result })
+        Save-ToolResult $j.Task $sync.Result
         if ($j.Task -eq 'optimize') { $script:LastFreed = Fmt $(if ($sync.Result) { $sync.Result.freed } else { 0 }) }
         if ($script:BootMode -and $j.Task -eq 'optimize' -and -not $script:TrayAttached) {
             $script:BootMode = $false
@@ -1636,6 +2247,9 @@ function Handle($ctx) {
         '/api/info' { Send-Json $ctx (Get-Info) }
         '/api/netinfo' { Send-Json $ctx (Get-NetDetails) }
         '/api/usb' { Send-Json $ctx @{ disks = @(Get-UsbDisks) } }
+        '/api/history' { $h = Get-Hist; Send-Json $ctx @{ total = [double]$h.total; runs = [int]$h.runs; since = $h.since; items = @(@($h.items) | Where-Object { $_ } | Select-Object -Last 120) } }
+        '/api/apps' { $script:Apps = @(Get-Apps); Send-Json $ctx @{ items = @($script:Apps | ForEach-Object { @{ name = $_.name; ver = $_.ver; pub = $_.pub; size = $_.size; date = $_.date } }) } }
+        '/api/drives' { Send-Json $ctx @{ items = @([IO.DriveInfo]::GetDrives() | Where-Object { $_.IsReady -and [string]$_.DriveType -in 'Fixed', 'Removable' } | ForEach-Object { @{ l = $_.Name.Substring(0, 1); label = [string]$_.VolumeLabel; size = [double]$_.TotalSize; free = [double]$_.TotalFreeSpace } }) } }
         '/api/pickiso' { Send-Json $ctx (Select-Iso) }
         '/api/sensors' { $script:LastSeen = Get-Date; Start-Sensors; Send-Json $ctx $(if ($sync.Sen) { $sync.Sen } else { @{ at = ''; groups = @() } }) }
         '/api/poll' {
@@ -1656,6 +2270,8 @@ function Handle($ctx) {
             # o ISO é sempre o arquivo escolhido na janela do Windows, nunca um caminho mandado pela tela
             if ([string]$body.task -eq 'usbiso' -and $null -ne $vars) { if ($script:PickedIso) { $vars.Iso = $script:PickedIso; $vars.Kind = $script:PickedKind } else { $vars = $null } }
             if ($null -ne $vars -and [string]$body.task -eq 'usbiso' -and $vars.Mode -eq 'wtg') { $ix = 0; if ($script:PickedKind -ne 'windows' -or -not [int]::TryParse([string]$vars.Index, [ref]$ix) -or $ix -notin @($script:PickedEds)) { $vars = $null } else { $vars.Index = $ix } }
+            if ($null -ne $vars) { $vars = Resolve-ToolVars ([string]$body.task) $vars }
+            if ($vars -is [hashtable] -and $vars.Cached) { [void]$script:Done.Add(@{ task = 'diskscan'; result = $vars.Cached }); Send-Json $ctx @{ ok = $true }; return }
             Send-Json $ctx @{ ok = ($null -ne $vars -and (Start-Work ([string]$body.task) $vars)) }
         }
         '/api/startupkeep' {
@@ -1688,13 +2304,18 @@ function Handle($ctx) {
                 $cfg = Get-Settings
                 if ($b.opts) { $cfg.opts = $b.opts }
                 if ($b.lang -and ([string]$b.lang) -match '^[a-z]{2}$') { $cfg.lang = [string]$b.lang }
+                if ($null -ne $b.excl) {
+                    $ok = @(@((Get-Targets).Name) + 'Lixeira')
+                    $cfg.excl = @(@($b.excl) | ForEach-Object { [string]$_ } | Where-Object { $ok -contains $_ } | Select-Object -Unique)
+                    Log $(if ($cfg.excl.Count) { "Exclusões salvas: $($cfg.excl -join ', ')" } else { 'Exclusões: nenhuma' })
+                }
                 Save-Settings $cfg
                 if ($null -ne $b.autostart) {
                     if ($b.autostart) { Register-Boot }
                     else { Unregister-ScheduledTask -TaskName 'CleanPano' -Confirm:$false -ErrorAction SilentlyContinue; Log 'Inicialização automática desligada' }
                 }
             }
-            Send-Json $ctx @{ autostart = (Test-Boot) }
+            Send-Json $ctx @{ autostart = (Test-Boot); excl = @((Get-Settings).excl) }
         }
         '/api/quit' { $script:QuitAt = (Get-Date).AddSeconds(6); Send-Json $ctx @{ ok = $true } }
         default { Send-Bytes $ctx ([Text.Encoding]::UTF8.GetBytes('not found')) 'text/plain' 404 }

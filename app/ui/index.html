@@ -52,7 +52,8 @@
           <div class="pmeta" id="pTxt"></div>
         </div>
         <div class="hr">
-          <div class="ch"><h3 data-t="what_button"></h3><span class="meta" id="stMeta"></span></div>
+          <div class="ch"><h3 data-t="what_button"></h3><div class="hwbtns"><button class="link simgo" data-task id="simGo" data-i="search" data-t="sim_btn"> </button><span class="meta" id="stMeta"></span></div></div>
+          <div class="sumb" id="sumb" style="display:none"></div>
           <div id="steps"></div>
           <div class="optrow auto"><span><b data-t="autostart"></b><small data-t="autostart_d"></small></span><button class="sw" id="swAuto"></button></div>
         </div>
@@ -102,6 +103,8 @@
 <div class="donbox"><img id="donQR" src="img/btc-qr.svg" alt="QR"><div class="doninfo"><span class="dontag" id="donTag">Bitcoin (BTC) · Native SegWit</span><code id="donAddr">bc1qnkpm79xsymwn0w6gyq7hthrhd247r9pcysqs2w</code><button class="btn green" data-fx="#3DDC6B" id="donCopy"></button></div></div>
 <div class="donwarn"><b id="donWT" data-t="don_warn_t"></b><span id="donW" data-t="don_warn"></span></div>
 <div class="row"><button class="btn ghost" data-fx="#111412" id="donX" data-t="don_close"></button></div></div></div>
+<div class="mask" id="m6"><div class="dlg tool"><div class="ch"><h3 id="tlT"></h3><div class="tbar" id="tlBar"></div></div><div class="tsub" id="tlSub"></div><div class="tlist" id="tlList"></div>
+<div class="tfoot"><span class="tsum" id="tlSum"></span><span class="tprog" id="tlProgW" style="display:none"><i id="tlProg"></i></span><button class="btn ghost" data-fx="#111412" id="tlX" data-t="close"></button><button class="btn red" id="tlGo" style="display:none"></button></div></div></div>
 <div class="mask" id="m2"><div class="dlg tbl"><div class="ch"><h3 id="tT"></h3><div style="display:flex;gap:10px"><input id="tQ"><button class="btn ghost round" data-fx="#111412" id="tX" data-i="x"></button></div></div><div class="tw"><table id="tb"></table></div></div></div>
 
 <script>
@@ -113,6 +116,7 @@ window.APP={id:'cp',name:'CleanPano',baseW:1440,baseH:900,solid:['.brand .logo',
 <script src="js/i18n.js"></script>
 <script src="js/shell.js"></script>
 <script src="js/app.js"></script>
+<script src="js/tools.js"></script>
 <script type="module" src="js/fx.js"></script>
 </body>
 </html>

@@ -34,6 +34,8 @@ package:'<path d="M21 16V8l-9-5-9 5v8l9 5 9-5z"/><path d="M3.3 7L12 12l8.7-5M12 
 grid:'<rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/>',
 arrow:'<path d="M7 17L17 7M8 7h9v9"/>',check:'<path d="M20 6L9 17l-5-5"/>',x:'<path d="M18 6L6 18M6 6l12 12"/>',minus:'<path d="M5 12h14"/>',
 cloud:'<path d="M18 10h-1.26A8 8 0 1 0 9 20h9a5 5 0 0 0 0-10z"/>',
+lock:'<rect x="4" y="11" width="16" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/>',unlock:'<rect x="4" y="11" width="16" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 7.5-2"/>',
+code:'<path d="M16 18l6-6-6-6M8 6l-6 6 6 6"/>',pie:'<path d="M21.2 15.9A10 10 0 1 1 8 2.8"/><path d="M22 12A10 10 0 0 0 12 2v10z"/>',clock:'<circle cx="12" cy="12" r="10"/><path d="M12 6v6l4 2"/>',up:'<path d="M12 19V5M5 12l7-7 7 7"/>',
 wrench:'<path d="M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.77-3.77a6 6 0 0 1-7.94 7.94l-6.91 6.91a2.12 2.12 0 0 1-3-3l6.91-6.91a6 6 0 0 1 7.94-7.94l-3.76 3.76z"/>'
 };
 const svg=(n,c='')=>`<svg class="${c}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">${ICON[n]||''}</svg>`;
@@ -98,28 +100,46 @@ function renderSteps(){
   const st={};arr(S.steps).forEach(s=>st[s.id]=s);
   box.innerHTML=PLAN.map(([id,opt],ix)=>{
     const on=optOn(opt),s=st[id],state=s?s.state:(on?'wait':'off');
-    const icon=state==='run'?svg('zap'):state==='ok'?svg('check'):state==='err'?svg('x'):state==='skip'?svg('minus'):(ix+1);
+    const icon=state==='run'?svg(S.simRunning?'search':'zap'):state==='ok'?svg('check'):state==='err'?svg('x'):state==='skip'?svg('minus'):state==='sim'?svg('search'):(ix+1);
     const d=s&&s.detail?tr(s.detail):t('d_'+id);
     const right=opt&&opt[0]!=='@'&&!S.steps?`<button class="sw${on?' on':''}" data-opt="${opt}" title="${t('toggle')}"></button>`:'';
     return `<div class="st ${state}" data-id="${id}"><span class="si">${icon}</span><div><b>${t('p_'+id)}</b><span class="d">${esc(d)}</span></div>${right}</div>`;
   }).join('');
   box.querySelectorAll('.sw').forEach(b=>b.onclick=()=>{const k=b.dataset.opt;S.opts[k]=!S.opts[k];saveOpts();renderSteps()});
   $('#stMeta').textContent=t('n_tasks',enabledPlan().length);
-  renderProgress();
+  renderSum();renderProgress();
 }
 function lastTxt(){if(!S.last)return t('never');const d=new Date(S.last.t),same=d.toDateString()===new Date().toDateString();return `${same?t('today'):d.toLocaleDateString(LOC(),{day:'2-digit',month:'2-digit'})} ${t('at')} ${hhmm(d)} · ${fmt(S.last.freed)}`}
 function renderProgress(){
-  const steps=arr(S.steps),n=steps.length,d=steps.filter(s=>['ok','skip','err'].includes(s.state)).length,cur=steps.find(s=>s.state==='run');
+  const steps=arr(S.steps),n=steps.length,d=steps.filter(s=>['ok','skip','err','sim'].includes(s.state)).length,cur=steps.find(s=>s.state==='run');
   $('#pBar').style.width=(n?d/n*100:0)+'%';setCleaning();
-  if(S.optRunning){$('#hState').textContent=t('optimizing');$('#hNote').textContent=cur?t('p_'+cur.id):t('preparing');$('#pTxt').textContent=t('step_of',Math.min(d+1,n||1),n||enabledPlan().length)}
+  if(S.simRunning){$('#hState').textContent=t('simulating');$('#hNote').textContent=cur?t('p_'+cur.id):t('preparing');$('#pTxt').textContent=t('step_of',Math.min(d+1,n||1),n||enabledPlan().length)}
+  else if(S.sim&&S.steps&&n){$('#hState').textContent=t('sim_done');$('#hNote').textContent='~'+fmt(S.sim.total);$('#pTxt').textContent=t('sim_note',fmt(S.sim.total))}
+  else if(S.optRunning){$('#hState').textContent=t('optimizing');$('#hNote').textContent=cur?t('p_'+cur.id):t('preparing');$('#pTxt').textContent=t('step_of',Math.min(d+1,n||1),n||enabledPlan().length)}
   else if(S.steps&&n){$('#hState').textContent=t('all_done');$('#hNote').textContent=S.last?t('freed_x',fmt(S.last.freed)):t('all_done');$('#pTxt').textContent=t('done_at',S.last?hhmm(S.last.t):hhmm(Date.now()))}
   else{$('#hState').textContent=t('ready_opt');$('#hNote').textContent=t('one_click');$('#pTxt').textContent=S.last?t('last_time',lastTxt()):t('tasks_min',enabledPlan().length,(S.opts.dism||S.opts.gpu)?'10–40':'1–10')}
   setText($('#bigGo'),S.optRunning?t('optimizing'):(S.steps?t('opt_again'):t('opt_now')));
 }
+/* resumo depois de otimizar ou simular: feitas / puladas (com motivo na lista) / com erro / total */
+function renderSum(){
+  const b=$('#sumb');if(!b)return;const st=arr(S.steps);
+  if(!st.length||S.optRunning||S.simRunning){b.style.display='none';return}
+  const c=k=>st.filter(s=>s.state===k).length;
+  if(S.sim){b.className='sumb sim';b.innerHTML=`<b>${svg('search')}${t('sum_sim')}</b><span>${esc(t('sim_note',fmt(S.sim.total)))}</span>`}
+  else{b.className='sumb';b.innerHTML=`<b>✓ ${t('sum_ok',c('ok'))}</b>${c('skip')?`<span>◎ ${t('sum_skip',c('skip'))}</span>`:''}${c('err')?`<span class="er">✗ ${t('sum_err',c('err'))}</span>`:''}<span>· ${t('sum_freed',fmt(S.last?S.last.freed:0))}</span>`}
+  b.style.display='';
+}
+async function simulate(){
+  if(S.busy)return;
+  if(S.page!=='home')go('home');
+  S.sim=null;S.steps=null;renderSteps();S.simRunning=true;renderProgress();
+  const ok=await run('simulate',{DoRestore:!!S.opts.restore,DoDism:!!S.opts.dism,DoDrivers:!!S.opts.drivers,DoGpu:!!S.opts.gpu,DoWinget:!!S.opts.winget,DoNet:S.opts.net!==false,UseWU:!!S.opts.usewu},$('#simGo'));
+  if(!ok){S.simRunning=false;renderProgress()}
+}
 async function optimize(){
   if(S.busy)return;
   if(S.page!=='home')go('home');
-  S.steps=null;renderSteps();S.optRunning=true;renderProgress();
+  S.sim=null;S.steps=null;renderSteps();S.optRunning=true;renderProgress();
   const ok=await run('optimize',{DoRestore:!!S.opts.restore,DoDism:!!S.opts.dism,DoDrivers:!!S.opts.drivers,DoGpu:!!S.opts.gpu,DoWinget:!!S.opts.winget,DoNet:S.opts.net!==false,CloseBrowsers:true,UseWU:!!S.opts.usewu},$('#bigGo'));
   if(!ok){S.optRunning=false;renderProgress()}
 }
@@ -131,10 +151,11 @@ function PG(){
  home:{nav:t('n_home'),title:()=>`${t('greet')[Math.floor(new Date().getHours()/6)]}, ${S.info?S.info.pc:''}`,sub:()=>S.last?t('home_sub_last',lastTxt()):t(isDark()?'home_sub_dk':'home_sub_none'),
   kpis:[['kFree','k_free'],['kRam','k_ram'],['kCan','k_junk'],['kLast','k_last',1]]},
  clean:{nav:t('n_clean'),title:()=>t('n_clean'),sub:()=>t('s_clean'),primary:[t('b_analyze'),'search',el=>run('analyze',{},el)],
-  kpis:[['kFree','k_free'],['kCan','k_can'],['kFreed','k_freed'],['kScan','k_scan']]},
+  kpis:[['kFree','k_free'],['kCan','k_can'],['kFreed','k_freed'],['kScan','k_scan']],
+  tiles:[T2('purge','code',()=>toolOpen('purge')),T2('inst','package',()=>toolOpen('inst')),T2('disk','pie',()=>toolOpen('disk')),T2('hist','clock',()=>toolOpen('hist'))]},
  perf:{nav:t('n_perf'),title:()=>t('n_perf'),sub:()=>t('s_perf'),primary:[t('ti_startoff'),'zap',el=>startOff(el)],st:true,
   kpis:[['kRam','k_ram'],['kStart','k_start'],['kUp','k_up'],(S.info&&S.info.laptop)?['kPower','k_power',1]:['kRepair','k_repair',1]],
-  tiles:[T2('startoff','zap',el=>startOff(el)),T2('repair','wrench',el=>confirmRun('repair','q_repair','m_repair',{},el))].concat((S.info&&S.info.laptop)?[T2('high','zap',()=>power('high')),T2('bal','scale',()=>power('balanced'))]:[])},
+  tiles:[T2('startoff','zap',el=>startOff(el)),T2('uninst','trash',()=>toolOpen('apps')),T2('repair','wrench',el=>confirmRun('repair','q_repair','m_repair',{},el))].concat((S.info&&S.info.laptop)?[T2('high','zap',()=>power('high')),T2('bal','scale',()=>power('balanced'))]:[])},
  net:{nav:t('n_net'),title:()=>t('t_net'),sub:()=>t('s_net'),primary:[t('b_speed'),'download',el=>run('speed',{},el)],
   net:true,
   kpis:[['kIp','k_ip',1],['kPing','k_ping'],['kSpeed','k_speed'],['kDns','k_dns',1]],
@@ -188,6 +209,7 @@ function renderPage(){
   if(k==='clean'){
     h+=`<div class="card"><div class="ch"><h3>${svg('trash')}${t('found')}</h3><div style="display:flex;gap:18px;align-items:center"><span class="meta" id="scanMeta"></span><button class="link" id="selAll">${t('toggle_all')}</button></div></div><div id="cats"></div>
     <div class="cfoot"><button class="btn green" data-fx="#3DDC6B" data-task id="bClean">${svg('broom')}${t('clean_sel')}</button><button class="btn ghost" data-fx="#111412" data-task id="bDism">${svg('package')}${t('deep')}</button><span class="hint">${t('in_use')}</span></div></div>`;
+    h+=`<div class="card mtc"><div class="tiles mt4">${p.tiles.map(([id,ic,ti,d])=>`<button class="tile" data-fx="#3DDC6B" data-id="${id}"><div class="ic">${svg(ic)}</div>${svg('arrow','arr')}<b>${ti}</b><span>${d}</span></button>`).join('')}</div></div>`;
   }else if(p.tiles){
     if(p.wu)h+=`<div class="card" style="margin-bottom:22px"><div class="ch" style="margin-bottom:6px"><h3>${svg('shield')}${t('wu_card')}</h3><span class="meta" id="wuSvc"></span></div><div class="optrow" style="margin-top:8px"><span><b style="display:block;font-weight:600">${t('wu_use')}</b><small style="display:block;font-size:12.5px;color:var(--mut);margin-top:2px">${t('wu_use_d')}</small></span><button class="sw${S.opts.usewu?' on':''}" id="swWU"></button></div></div>`;
     if(p.hw)h+=`<div class="card" style="margin-bottom:22px"><div class="ch"><h3>${svg('cpu')}Hardware</h3><div class="hwbtns"><span class="meta" id="hwMeta"></span><button class="link" id="hwCopy">${t('copy')}</button><button class="link" id="hwRef" data-task>${t('reread')}</button><button class="link" id="snReset" style="display:none">${t('sn_reset')}</button><div class="seg" id="hwSeg"><button data-v="parts">${t('sn_parts')}</button><button data-v="sens">${t('sn_sens')}</button></div></div></div><div class="hwgrid" id="hwList"></div></div>`;
@@ -202,7 +224,8 @@ function renderPage(){
     $('#bClean').onclick=e=>doClean(e.currentTarget);
     $('#bDism').onclick=e=>confirmRun('dism','deep_q','deep_msg',{},e.currentTarget);
     magnet($('#bClean'));
-  }else if(p.tiles){
+  }
+  if(p.tiles){
     document.querySelectorAll('.tile').forEach(el=>{
       const def=p.tiles.find(x=>x[0]===el.dataset.id);el.onclick=()=>def[4](el);
       el.addEventListener('pointermove',e=>{const r=el.getBoundingClientRect(),x=(e.clientX-r.left)/r.width,y=(e.clientY-r.top)/r.height;
@@ -269,11 +292,12 @@ function renderCats(){
   const names=S.info?arr(S.info.cats):Object.keys(S.scan||{});
   if(!names.length){c.innerHTML=`<div class="empty">${t('loading_cats')}</div>`;return}
   const sc=S.scan||{},max=Math.max(1,...names.map(n=>+sc[n]||0));
-  c.innerHTML=names.map(n=>{if(S.sel[n]===undefined)S.sel[n]=true;const v=S.scan?+sc[n]||0:null;
-    return `<label class="cat"><input type="checkbox" data-n="${esc(n)}" ${S.sel[n]?'checked':''}><span class="box">${svg('check')}</span><span class="nm">${esc(tr(n))}</span><span class="bar"><i data-w="${v==null?0:(v>0?Math.max(3,v/max*100):0)}"></i></span><span class="sz">${v==null?'—':fmt(v)}</span></label>`}).join('');
+  c.innerHTML=names.map(n=>{if(S.sel[n]===undefined)S.sel[n]=true;const v=S.scan?+sc[n]||0:null,ex=isExcl(n);
+    return `<label class="cat${ex?' ex':''}"><input type="checkbox" data-n="${esc(n)}" ${S.sel[n]&&!ex?'checked':''} ${ex?'disabled':''}><span class="box">${svg('check')}</span><span class="nm">${esc(tr(n))}</span><span class="bar"><i data-w="${v==null?0:(v>0?Math.max(3,v/max*100):0)}"></i></span><span class="sz">${v==null?'—':fmt(v)}</span><button class="lk${ex?' on':''}" data-x="${esc(n)}" title="${esc(t(ex?'excl_on':'excl_off'))}">${svg(ex?'lock':'unlock')}</button></label>`}).join('');
+  c.querySelectorAll('.lk').forEach(b=>b.onclick=e=>{e.preventDefault();e.stopPropagation();toggleExcl(b.dataset.x)});
   setTimeout(()=>c.querySelectorAll('.bar i').forEach(i=>i.style.width=i.dataset.w+'%'),40);
   c.querySelectorAll('input').forEach(i=>i.onchange=()=>{S.sel[i.dataset.n]=i.checked;refreshAll()});
-  const m=$('#scanMeta');if(m)m.textContent=S.scanAt?t('last_scan',hhmm(S.scanAt)):'';
+  const m=$('#scanMeta');if(m){const ne=arr(S.info&&S.info.excl).length;m.textContent=[S.scanAt?t('last_scan',hhmm(S.scanAt)):'',ne?t('excl_n',ne):''].filter(Boolean).join(' · ')}
 }
 const HWC={bat:['bat','#E4F6EA','#16A34A'],cpu:['cpu','#E4F6EA','#16A34A'],gpu:['gpu','#FBF1D2','#A27A0B'],ram:['ram','#E0F2FE','#0369A1'],board:['board','#EEEEE8','#111412'],disk:['disk','#FDEBDD','#C2410C'],monitor:['monitor','#EDE9FE','#6D28D9'],net:['wifi','#E4F6EA','#16A34A'],audio:['audio','#FCE7F3','#BE185D']};
 function renderHw(){
@@ -291,8 +315,11 @@ function copyHw(){
 }
 
 function K(id,v,s){const e=document.getElementById(id);if(!e)return;e.querySelector('.v').textContent=v;e.querySelector('.s').textContent=s||' '}
-const selBytes=()=>S.scan?Object.keys(S.sel).filter(n=>S.sel[n]).reduce((a,n)=>a+(+S.scan[n]||0),0):null;
-const allBytes=()=>S.scan?Object.values(S.scan).reduce((a,b)=>a+(+b||0),0):null;
+const isExcl=n=>arr(S.info&&S.info.excl).includes(n);
+async function toggleExcl(n){if(!S.info)return;const cur=arr(S.info.excl),nx=cur.includes(n)?cur.filter(x=>x!==n):cur.concat(n);
+  try{const r=await api('/api/settings',{excl:nx});S.info.excl=arr(r.excl)}catch(e){}renderCats();refreshAll()}
+const selBytes=()=>S.scan?Object.keys(S.sel).filter(n=>S.sel[n]&&!isExcl(n)).reduce((a,n)=>a+(+S.scan[n]||0),0):null;
+const allBytes=()=>S.scan?Object.keys(S.scan).filter(n=>!isExcl(n)).reduce((a,n)=>a+(+S.scan[n]||0),0):null;
 const upTxt=h=>`${Math.floor(h/24)}d ${Math.floor(h%24)}h`;
 function refreshAll(){
   const i=S.info;
@@ -315,7 +342,7 @@ function refreshAll(){
   }
   const sb=selBytes(),ab=allBytes(),home=S.page==='home';
   K('kCan',home?(ab==null?'—':fmt(ab)):(sb==null?'—':fmt(sb)),home?t('junk_s'):t('marked_s'));
-  K('kLast',S.last?lastTxt().split(' · ')[0]:t('never_cap'),S.last?t('freed_x',fmt(S.last.freed)):t('click_opt'));
+  K('kLast',S.last?lastTxt().split(' · ')[0]:t('never_cap'),S.last?t('freed_x',fmt(S.last.freed))+(S.histTotal?' · '+t('k_last_tot',fmt(S.histTotal)):''):t('click_opt'));
   K('kFreed',fmt(S.freed),t('since_open'));
   K('kScan',S.scanAt?hhmm(S.scanAt):'—',S.scanAt?t('auto_scan'):t('not_scanned'));
   K('kStart',S.st?S.st.active:'—',t('third_party'));
@@ -329,14 +356,19 @@ function refreshAll(){
   renderHealth();
 }
 
+/* saúde dos discos (SMART pelo Windows): pior disco vale para a nota */
+function driveWorst(){let w=null;arr(S.info&&S.info.drives).forEach(d=>{const lim=d.nvme?70:60;let pts=10,why='';
+  if(/Unhealthy/i.test(d.health)){pts=0;why=t('dr_bad')}else if(/Warning/i.test(d.health)){pts=4;why=t('dr_warn')}else if(d.wear!=null&&d.wear>=80){pts=5;why=t('dr_wear',d.wear)}else if(d.temp!=null&&d.temp>=lim){pts=7;why=t('dr_hot',d.temp)}
+  if(!w||pts<w.pts)w={pts,why,name:d.name}});return w}
 /* drivers conferidos há menos de 7 dias (Otimizar ou busca no Windows Update) = nota cheia */
 function updFresh(){const u=store.get('updok',0);return u&&Date.now()-u<6048e5}
 function health(){
   const i=S.info;if(!i)return null;
   const dp=(i.disk.total-i.disk.free)/i.disk.total*100,rp=i.ram.used/i.ram.total*100,junk=allBytes();
-  const f=[['f_disk',25,dp>90?5:dp>80?12:dp>70?19:25],['f_junk',20,junk==null?14:junk>2e9?6:junk>1e9?10:junk>3e8?15:20],['f_ram',20,rp>90?6:rp>80?11:rp>70?16:20],
-   ['f_dev',15,S.bad==null?15:Math.max(0,15-S.bad*5)],['f_upd',10,S.wu==null?(updFresh()?10:8):Math.max(0,10-S.wu*2)],['f_up',10,i.uptimeH>336?3:i.uptimeH>168?6:10]];
-  return {score:f.reduce((a,x)=>a+x[2],0),f,dp,rp,junk};
+  const dw=driveWorst();
+  const f=[['f_disk',20,dp>90?4:dp>80?10:dp>70?15:20],['f_junk',15,junk==null?10:junk>2e9?4:junk>1e9?7:junk>3e8?11:15],['f_ram',20,rp>90?6:rp>80?11:rp>70?16:20],
+   ['f_dev',15,S.bad==null?15:Math.max(0,15-S.bad*5)],['f_drive',10,dw?dw.pts:10],['f_upd',10,S.wu==null?(updFresh()?10:8):Math.max(0,10-S.wu*2)],['f_up',10,i.uptimeH>336?3:i.uptimeH>168?6:10]];
+  return {score:f.reduce((a,x)=>a+x[2],0),f,dp,rp,junk,dw};
 }
 function tween(el,to){const from=parseInt(el.textContent)||0,t0=performance.now();const step=n=>{const k=Math.min(1,(n-t0)/900),e=1-Math.pow(1-k,3);el.textContent=Math.round(from+(to-from)*e);if(k<1)requestAnimationFrame(step)};requestAnimationFrame(step)}
 function renderHealth(){
@@ -357,6 +389,7 @@ function renderHealth(){
   x.push(t('c_disk',Math.round(h.dp),Math.round(h.rp)));
   if(i.uptimeH>168)x.push(t('c_up',Math.floor(i.uptimeH/24)));
   if(S.bad)x.push(t('c_bad',S.bad));
+  if(h.dw&&h.dw.pts<10)x.push(t('c_drive',h.dw.name,h.dw.why));
   if(S.wu)x.push(t('c_wu',S.wu));
   $('#chg').textContent=x.join(' ');$('#upd').textContent=t('updated',hhmm(Date.now()));
   fx('orb',h.score,S.busy);
@@ -390,7 +423,8 @@ function applySteps(list){
 }
 
 const DONE={
- optimize:r=>{r=r||{};const h=$('#mHead');if(h){h.classList.remove('cheer');void h.offsetWidth;h.classList.add('cheer')}if(r.hw&&arr(r.hw.items).length){S.hw=r.hw;store.set('hw',r.hw);renderHw()}S.optRunning=false;applySteps(arr(r.steps));if(arr(r.steps).some(x=>x.id==='drivers'&&x.state==='ok'))store.set('updok',Date.now());S.freed+=+r.freed||0;S.last={t:Date.now(),freed:+r.freed||0};store.set('last',S.last);renderProgress();fx('celebrate',true);loadInfo().then(()=>run('analyze'))},
+ optimize:r=>{r=r||{};S.sim=null;const h=$('#mHead');if(h){h.classList.remove('cheer');void h.offsetWidth;h.classList.add('cheer')}if(r.hw&&arr(r.hw.items).length){S.hw=r.hw;store.set('hw',r.hw);renderHw()}S.optRunning=false;applySteps(arr(r.steps));if(arr(r.steps).some(x=>x.id==='drivers'&&x.state==='ok'))store.set('updok',Date.now());S.freed+=+r.freed||0;S.last={t:Date.now(),freed:+r.freed||0};store.set('last',S.last);renderProgress();fx('celebrate',true);loadInfo().then(()=>run('analyze'))},
+ simulate:r=>{r=r||{};S.simRunning=false;S.sim={total:+r.total||0};applySteps(arr(r.steps));renderSteps()},
  usbformat:r=>usbDone(r),usbiso:r=>usbDone(r),
  hardware:r=>{if(r&&arr(r.items).length){S.hw=r;store.set('hw',r)}renderHw();if(!S.scan)run('analyze')},
  analyze:r=>{S.scan=r||{};S.scanAt=new Date();renderCats();refreshAll()},
@@ -409,7 +443,7 @@ const DONE={
 };
 
 async function doClean(el){
-  const sel=Object.keys(S.sel).filter(n=>S.sel[n]);
+  const sel=Object.keys(S.sel).filter(n=>S.sel[n]&&!isExcl(n));
   if(!sel.length)return ask(t('nothing'),t('check_one'),t('ok'),'');
   const sb=selBytes();
   if(!await ask(t('clean_now'),t('clean_msg',sel.length,sb!=null?t('about',fmt(sb)):''),t('clean_btn')))return;
@@ -422,8 +456,10 @@ async function poll(){
   try{
     const p=await api('/api/poll');off=0;
     arr(p.lines).forEach(addLog);
-    if(p.busy&&p.key==='optimize'&&!S.optRunning){S.optRunning=true;if(S.page==='home')renderProgress()}
-    if(p.steps&&arr(p.steps).length&&S.optRunning)applySteps(arr(p.steps));
+    if(p.busy&&p.key==='optimize'&&!S.optRunning){S.optRunning=true;S.sim=null;if(S.page==='home')renderProgress()}
+    if(p.busy&&p.key==='simulate'&&!S.simRunning){S.simRunning=true;if(S.page==='home')renderProgress()}
+    if(p.steps&&arr(p.steps).length&&(S.optRunning||S.simRunning))applySteps(arr(p.steps));
+    if(p.busy&&p.prog&&typeof toolProg==='function')toolProg(p.key,p.prog);
     if(p.busy&&/^usb/.test(p.key||'')){USB.running=true;if(p.prog)USB.prog=p.prog;usbProg()}
     if(!(Date.now()-S.runAt<900&&!p.busy))setBusy(!!p.busy,p.key||'');
     for(const d of arr(p.done)){if(d.task!=='optimize')fx('celebrate');Promise.resolve().then(()=>DONE[d.task]&&DONE[d.task](d.result)).catch(console.error)}
@@ -441,7 +477,7 @@ $('#lbtn').onclick=e=>{e.stopPropagation();$('#lang').classList.toggle('open')};
 document.addEventListener('click',()=>$('#lang').classList.remove('open'));
 $('#bLogs').onclick=()=>openW('logs');
 $('#hRef').onclick=()=>loadInfo();
-$('#bigGo').onclick=optimize;$('#mascot').onclick=optimize;$('#mini').onclick=()=>go('home');$('#optim').onclick=optimize;
+$('#bigGo').onclick=optimize;$('#simGo').onclick=simulate;document.addEventListener('click',e=>{if(e.target.closest&&e.target.closest('#kLast'))toolOpen('hist')});$('#mascot').onclick=optimize;$('#mini').onclick=()=>go('home');$('#optim').onclick=optimize;
 const setAuto=v=>{S.autostart=!!v;$('#swAuto').classList.toggle('on',S.autostart)};
 $('#swAuto').onclick=async e=>{const want=!S.autostart;setAuto(want);fx('burstEl',e.currentTarget);
   try{const r=await api('/api/settings',{autostart:want,opts:S.opts,lang:LANG});setAuto(r.autostart);addLog(hhmm(Date.now()).padEnd(8)+'  '+t(r.autostart?'auto_on':'auto_off'))}catch(err){setAuto(!want)}};

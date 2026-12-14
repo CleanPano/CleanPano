@@ -52,10 +52,13 @@ Press **Optimize now** and CleanPano runs everything in order:
 
 There is also:
 
-- **Performance:** turn off third-party programs that start with Windows, and repair Windows (DISM + SFC)
+- **Simulate:** see what **Optimize now** would do and how much it would free, without changing anything
+- **Cleanup tools:** lock categories you never want cleaned, remove rebuildable coding folders (node_modules, target, build, .venv), find forgotten installers and ISOs, and explore what fills your disk folder by folder. Your files go to the Recycle Bin, and folders tracked by git are protected
+- **History:** how much CleanPano has freed on your PC over time
+- **Performance:** turn off third-party programs that start with Windows, uninstall apps along with the leftovers they leave behind, and repair Windows (DISM + SFC)
 - **Network:** IP and network details, ping and speed tests, switch DNS between Cloudflare, Google and automatic
 - **System:** hardware details for enthusiasts, such as dual channel memory and CPU overclock compared with factory specs
-- **PC health score**, light and dark themes, 20 languages, and an option to optimize automatically when Windows starts
+- **PC health score** (now including SSD/HDD health), light and dark themes, 20 languages, and an option to optimize automatically when Windows starts
 
 <p align="center">
   <img src="images/cleanup.png" width="49%" alt="CleanPano Cleanup page: files found by category, with the size of each">
